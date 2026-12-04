@@ -1,0 +1,320 @@
+/* แอปสแกนกระดาษคำตอบ — คุยกับเว็บคลังข้อสอบ (Google Apps Script) ผ่านลิงก์ /exec
+   ข้อมูลในเครื่อง: exs_api (ลิงก์เซิร์ฟเวอร์), exs_token, exs_user, exs_exams (แคชชุดข้อสอบ), exs_queue (ผลที่ยังไม่ได้ส่ง) */
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const fmt = n => (Math.round(n * 100) / 100).toString();
+let toastT;
+function toast(m, ms) { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms || 2800); }
+
+/* ---------- ที่อยู่เซิร์ฟเวอร์: จาก #api=… ในลิงก์ (QR จากเว็บคลัง) หรือ config.js ---------- */
+(function readHash() {
+  const m = /[#&]api=([^&]+)/.exec(location.hash);
+  if (m) { LS.set("exs_api", decodeURIComponent(m[1])); history.replaceState(null, "", location.pathname + location.search); }
+})();
+const API = () => LS.get("exs_api", "") || (window.EXB_API || "");
+let TOKEN = LS.get("exs_token", "");
+
+async function call(action, data) {
+  let r;
+  try {
+    r = await fetch(API(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action, token: TOKEN, data: data || {} }) });
+  } catch (e) { const er = new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (ไม่มีอินเทอร์เน็ต?)"); er.net = true; throw er; }
+  let j;
+  try { j = await r.json(); } catch (e) { const er = new Error("เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ — ตรวจลิงก์ /exec และการ Deploy"); er.net = !r.ok; throw er; }
+  if (j.ok) return j.data;
+  if (j.code === "NOAUTH") { logout(); }
+  throw new Error(j.error || "ผิดพลาด");
+}
+
+/* ---------- หน้าจอ ---------- */
+const VIEWS = ["vSetup", "vLogin", "vExams", "vScan", "vList"];
+function show(id) { VIEWS.forEach(v => { $("#" + v).hidden = v !== id; }); }
+
+async function start() {
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!API()) return show("vSetup");
+  if (!TOKEN) return showLogin();
+  showExams(); refreshExams();
+}
+$("#suGo").onclick = () => {
+  const u = $("#suUrl").value.trim();
+  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) return toast("ลิงก์ต้องเป็นของ script.google.com และลงท้ายด้วย /exec");
+  LS.set("exs_api", u); showLogin();
+};
+
+/* ---------- ล็อกอิน ---------- */
+async function showLogin() {
+  show("vLogin"); $("#lgErr").textContent = "";
+  try {
+    const c = await call("publicConfig");
+    if (c.schoolName) $("#lgSchool").textContent = c.schoolName;
+    const logo = c.logo && (c.logo.data || c.logo.url);
+    if (logo) $("#lgLogo").src = logo;
+  } catch (e) { $("#lgErr").textContent = e.message; }
+}
+$("#lgForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button"); btn.disabled = true; $("#lgErr").textContent = "";
+  try {
+    const r = await call("login", { username: f.u.value, password: f.p.value });
+    TOKEN = r.token; LS.set("exs_token", TOKEN); LS.set("exs_user", r.user); f.p.value = "";
+    showExams(); refreshExams();
+  } catch (e) { $("#lgErr").textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+function logout() {
+  TOKEN = ""; LS.set("exs_token", ""); stopCamera(); showLogin();
+}
+$("#exOut").onclick = () => { if (LS.get("exs_queue", []).length && !confirm("ยังมีผลที่ยังไม่ได้ส่งขึ้นเซิร์ฟเวอร์ ออกจากระบบเลยไหม? (ผลจะยังเก็บในเครื่องนี้)")) return; logout(); };
+
+/* ---------- ชุดข้อสอบ ---------- */
+let EXAMS = LS.get("exs_exams", []), CUR = null;
+function showExams() {
+  show("vExams"); stopCamera();
+  const u = LS.get("exs_user", null);
+  $("#exUser").textContent = u ? "ผู้ใช้: " + u.name : "";
+  renderExams();
+}
+function renderExams() {
+  const list = EXAMS.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  $("#exList").innerHTML = list.map(e => '<button class="exam" data-id="' + esc(e.id) + '"><div><b>' + esc(e.name) + "</b><small>ปรนัย " + e.nA + " ข้อ" + (e.nB ? " · เขียนตอบ " + e.nB : "") +
+    (e.subject || e.grade ? " · " + esc([e.subject, e.grade].filter(Boolean).join(" ")) : "") + (e.answers.some(a => !a) ? " · ⚠️ เฉลยไม่ครบ" : "") + '</small></div><span class="go">›</span></button>').join("") ||
+    '<div class="empty">ยังไม่มีชุดข้อสอบ<br>สร้างที่เว็บคลังข้อสอบก่อน แล้วกด ↻</div>';
+}
+async function refreshExams() {
+  try { EXAMS = await call("scanExams"); LS.set("exs_exams", EXAMS); renderExams(); }
+  catch (e) { if (!e.net || !EXAMS.length) toast("⚠️ " + e.message, 4000); else toast("ออฟไลน์: ใช้รายชื่อชุดที่บันทึกไว้ในเครื่อง"); }
+}
+$("#exReload").onclick = () => refreshExams().then(() => toast("อัปเดตแล้ว"));
+$("#exList").onclick = ev => { const b = ev.target.closest(".exam"); if (b) openExam(b.dataset.id); };
+
+/* ---------- ให้คะแนน ---------- */
+const specOf = e => Object.assign({ v: 2, nA: e.nA, nB: e.nB, D: e.D }, e.fit || e.sheet || { per: 1, head: 2, inst: true, seat: true });
+function scoreRec(e, rec) {
+  let c = 0;
+  for (let k = 0; k < e.nA; k++) if (e.answers[k] && rec.ans[k] === e.answers[k]) c++;
+  rec.correct = c; rec.score = c * e.ptA + (+rec.p2 || 0); rec.max = e.nA * e.ptA + e.nB * e.ptB; return rec;
+}
+
+/* ---------- ผลการตรวจ (ในเครื่อง + เซิร์ฟเวอร์) ---------- */
+let RESULTS = [];   // ของชุดที่เปิดอยู่ (จากเซิร์ฟเวอร์)
+const queue = () => LS.get("exs_queue", []);
+const pendFor = id => queue().filter(j => j.examId === id).map(j => j.rec);
+function allResults() { const p = pendFor(CUR && CUR.id); return RESULTS.filter(r => !p.some(x => x.id === r.id)).concat(p); }
+async function loadResults() {
+  if (!CUR) return;
+  try { RESULTS = await call("listResults", { examId: CUR.id }); } catch (e) { if (!e.net) toast("⚠️ " + e.message, 4000); }
+  updateCounts();
+}
+function updateCounts() {
+  const n = allResults().length, p = queue().length;
+  $("#scCount").textContent = n;
+  $("#scPend").textContent = p ? "⏳ รอส่ง " + p : "";
+}
+let pumping = false;
+async function pump() {
+  if (pumping) return; pumping = true;
+  try {
+    while (queue().length) {
+      const q = queue(), j = q[0];
+      try {
+        const list = await call("saveResult", { examId: j.examId, rec: j.rec });
+        if (CUR && j.examId === CUR.id) RESULTS = list;
+        LS.set("exs_queue", queue().filter(x => x.rec.id !== j.rec.id));
+      } catch (e) {
+        if (e.net) break;   // ไม่มีเน็ต: เก็บไว้ ส่งใหม่ทีหลัง
+        j.tries = (j.tries || 0) + 1;
+        if (j.tries >= 3) { toast("⚠️ ส่งผลไม่สำเร็จ: " + e.message, 6000); LS.set("exs_queue", q.slice(1)); }
+        else { LS.set("exs_queue", q); await new Promise(r => setTimeout(r, 1500)); }
+      }
+      updateCounts(); renderLastState();
+    }
+  } finally { pumping = false; updateCounts(); renderLastState(); }
+}
+window.addEventListener("online", pump);
+setInterval(() => { if (queue().length) pump(); }, 15000);
+
+/* ---------- กล้อง ---------- */
+let stream = null, loopT = null, stable = 0, lastQ = null, waitClear = 0, wake = null, busy = false, LAST = null;
+async function openExam(id) {
+  CUR = EXAMS.find(e => e.id === id); if (!CUR) return;
+  RESULTS = []; LAST = null; $("#scLast").hidden = true;
+  show("vScan"); $("#scName").textContent = CUR.name; updateCounts();
+  loadResults(); pump(); startCamera();
+}
+async function startCamera() {
+  const msg = $("#scMsg");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg.textContent = "เปิดกล้องในหน้าเว็บไม่ได้ ใช้ปุ่ม “ใช้แอปกล้อง” แทน"; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) {
+    msg.textContent = e && e.name === "NotAllowedError" ? "ไม่ได้รับอนุญาตให้ใช้กล้อง — กดรูปแม่กุญแจที่ช่องลิงก์ แล้วอนุญาต “กล้อง”" : "เปิดกล้องไม่ได้ (" + (e.name || e.message) + ") ใช้ปุ่ม “ใช้แอปกล้อง” แทน";
+    return;
+  }
+  const v = $("#video"); v.srcObject = stream;
+  try { await v.play(); } catch (e) {}
+  const tr = stream.getVideoTracks()[0], cap = tr && tr.getCapabilities ? tr.getCapabilities() : {};
+  $("#scTorch").hidden = !cap.torch;
+  try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+  stable = 0; lastQ = null; waitClear = 0; scanLoop();
+}
+function stopCamera() {
+  clearTimeout(loopT);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; torchOn = false;
+  if (wake) { wake.release().catch(() => {}); wake = null; }
+}
+let torchOn = false;
+$("#scTorch").onclick = async () => {
+  const tr = stream && stream.getVideoTracks()[0]; if (!tr) return;
+  torchOn = !torchOn;
+  try { await tr.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch (e) { torchOn = false; }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { if (stream) { stopCamera(); window.__resume = true; } }
+  else if (window.__resume && !$("#vScan").hidden) { window.__resume = false; startCamera(); }
+});
+const work = document.createElement("canvas");
+function frameData(src, maxSide) {
+  const w0 = src.videoWidth || src.naturalWidth || src.width, h0 = src.videoHeight || src.naturalHeight || src.height;
+  const k = Math.min(1, maxSide / Math.max(w0, h0));
+  work.width = Math.round(w0 * k); work.height = Math.round(h0 * k);
+  const g = work.getContext("2d", { willReadFrequently: true });
+  g.drawImage(src, 0, 0, work.width, work.height);
+  return g.getImageData(0, 0, work.width, work.height);
+}
+function scanLoop() {
+  if (!stream) return;
+  const v = $("#video"), msg = $("#scMsg");
+  if (v.videoWidth && !busy) {
+    const img = frameData(v, 640), r = OMRScan.scan(img, () => null, true);
+    const ov = $("#ov"); ov.width = img.width; ov.height = img.height;
+    const g = ov.getContext("2d"); g.clearRect(0, 0, ov.width, ov.height);
+    if (r.ok && waitClear) {
+      waitClear = 1; msg.className = "msg good"; msg.textContent = "✓ บันทึกแล้ว — เปลี่ยนเป็นแผ่นถัดไป";
+    } else if (r.ok) {
+      g.strokeStyle = "#2ecc71"; g.lineWidth = 4; g.beginPath(); r.corners.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke();
+      const moved = lastQ ? Math.max(...r.corners.map((c, i) => Math.hypot(c[0] - lastQ[i][0], c[1] - lastQ[i][1]))) : 99;
+      stable = moved < img.width * 0.015 ? stable + 1 : 1; lastQ = r.corners;
+      msg.className = "msg"; msg.textContent = stable >= 3 ? "กำลังอ่าน…" : "พบกระดาษ ถือนิ่ง ๆ";
+      if (stable >= 3) { captureLive(); return; }
+    } else {
+      stable = 0; lastQ = null;
+      if (waitClear && ++waitClear > 3) waitClear = 0;
+      if (!waitClear) { msg.className = "msg"; msg.textContent = "ส่องให้เห็นสี่เหลี่ยมดำครบ 4 มุม"; }
+    }
+  }
+  loopT = setTimeout(scanLoop, 200);
+}
+function captureLive() {
+  const ok = processImage(frameData($("#video"), 2400));
+  stable = 0; lastQ = null; if (ok) waitClear = 1;
+  loopT = setTimeout(scanLoop, ok ? 900 : 400);
+}
+$("#scShot").onclick = () => { if (stream && $("#video").videoWidth) { clearTimeout(loopT); captureLive(); } else $("#scFile").click(); };
+$("#scFile").onchange = async ev => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  busy = true; $("#scMsg").textContent = "กำลังอ่านรูป…";
+  try {
+    const url = URL.createObjectURL(f), im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const img = frameData(im, 2400); URL.revokeObjectURL(url);
+    processImage(img);
+  } catch (e) { toast("เปิดรูปไม่ได้"); }
+  finally { busy = false; }
+};
+
+/* ---------- อ่าน 1 แผ่น → บันทึกทันที ---------- */
+function processImage(img) {
+  let e = CUR;
+  const r = OMRScan.scan(img, qi => {
+    if (!qi) return specOf(e);
+    if (qi.id !== e.id) {
+      const o = EXAMS.find(x => x.id === qi.id);
+      if (!o) return null;
+      CUR = e = o; $("#scName").textContent = o.name; RESULTS = []; loadResults(); toast("สลับเป็นชุด “" + o.name + "” ตาม QR บนกระดาษ", 3500);
+    }
+    return qi;
+  });
+  if (!r.ok) {
+    const qi = OMR.parse(r.qr);
+    $("#scMsg").className = "msg";
+    $("#scMsg").textContent = qi ? "กระดาษนี้เป็นของชุดที่ไม่อยู่ในบัญชีนี้ (รหัส " + qi.id + ") — กด ↻ ที่หน้ารายชื่อชุด" : r.msg;
+    return false;
+  }
+  const seat = r.seat && !/\?/.test(r.seat) ? r.seat : "";
+  const n = allResults().reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
+  const rec = scoreRec(e, { id: uid("r"), sid: seat, name: "", nameImg: cropName(img, r.H, r.layout.nameBox), ans: r.A.slice(), p2: 0, n, at: Date.now() });
+  const q = queue(); q.push({ examId: e.id, rec }); LS.set("exs_queue", q);
+  LAST = { rec, examId: e.id }; renderLast(); updateCounts(); feedback(); pump();
+  return true;
+}
+function cropName(img, H, nb) {
+  const [x0, y0, bw, bh] = nb, s = Math.min(5, 460 / bw), W = Math.round(bw * s), Hh = Math.round(bh * s);
+  const c = document.createElement("canvas"); c.width = W; c.height = Hh;
+  const g = c.getContext("2d"), out = g.createImageData(W, Hh), d = img.data;
+  for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
+    const [u, v] = OMRScan.map(H, x0 + (i + 0.5) / s, y0 + (j + 0.5) / s);
+    const xi = Math.min(img.width - 1, Math.max(0, u | 0)), yi = Math.min(img.height - 1, Math.max(0, v | 0)), p = (yi * img.width + xi) * 4;
+    const y = d[p] * 0.3 + d[p + 1] * 0.55 + d[p + 2] * 0.15, o = (j * W + i) * 4;
+    out.data[o] = out.data[o + 1] = out.data[o + 2] = y; out.data[o + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  return c.toDataURL("image/jpeg", 0.6);
+}
+let actx;
+function feedback() {
+  try { navigator.vibrate && navigator.vibrate(70); } catch (e) {}
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 1320; g.gain.value = 0.08;
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.09);
+  } catch (e) {}
+}
+function renderLast() {
+  const box = $("#scLast"); if (!LAST) { box.hidden = true; return; }
+  const r = LAST.rec, e = EXAMS.find(x => x.id === LAST.examId) || CUR;
+  const multi = r.ans.filter(a => a === -1).length, blank = r.ans.filter(a => a === 0).length;
+  const w = [multi ? "ระบายหลายวง " + multi + " ข้อ" : "", blank > e.nA / 3 ? "ว่าง " + blank + " ข้อ" : "", r.sid ? "เลขประจำตัว " + r.sid : ""].filter(Boolean);
+  box.hidden = false;
+  box.innerHTML = '<div><div class="sc">' + fmt(r.score) + " <small>/ " + r.max + '</small></div><div class="hint" id="lsState"></div></div><img src="' + r.nameImg + '" alt="">' +
+    '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">' + (w.length ? '<div class="w">' + esc(w.join(" · ")) + "</div>" : "") + '<button class="btn sm danger" id="lastDel">ลบ</button></div>';
+  $("#lastDel").onclick = () => deleteRec(LAST.examId, r.id);
+  renderLastState();
+}
+function renderLastState() {
+  const el = $("#lsState"); if (!el || !LAST) return;
+  const p = queue().some(j => j.rec.id === LAST.rec.id);
+  el.textContent = p ? "⏳ รอส่ง" : "✓ บันทึกแล้ว"; el.style.color = p ? "#9a6700" : "#1e7a3c";
+}
+async function deleteRec(examId, id) {
+  if (!confirm("ลบผลแผ่นนี้?")) return;
+  const q = queue(), i = q.findIndex(j => j.rec.id === id);
+  if (i > 0 || (i === 0 && !pumping)) { q.splice(i, 1); LS.set("exs_queue", q); }
+  else {
+    while (pumping && queue().some(j => j.rec.id === id)) await new Promise(r => setTimeout(r, 300));
+    try { const list = await call("deleteResult", { examId, id }); if (CUR && CUR.id === examId) RESULTS = list; }
+    catch (e) { return toast("⚠️ ลบไม่สำเร็จ: " + e.message, 4000); }
+  }
+  RESULTS = RESULTS.filter(x => x.id !== id);
+  if (LAST && LAST.rec.id === id) { LAST = null; renderLast(); }
+  updateCounts(); if (!$("#vList").hidden) renderList(); toast("ลบแล้ว");
+}
+$("#scBack").onclick = () => showExams();
+
+/* ---------- รายการผล ---------- */
+$("#scList").onclick = async () => { stopCamera(); show("vList"); $("#lsName").textContent = CUR.name; renderList(); await loadResults(); renderList(); };
+$("#lsBack").onclick = async () => { show("vScan"); await startCamera(); waitClear = 1; };   // แผ่นเดิมยังอยู่ใต้กล้อง → รอให้เอาออกก่อน
+function renderList() {
+  const rs = allResults().slice().sort((a, b) => (b.at || 0) - (a.at || 0)), pend = pendFor(CUR.id).map(r => r.id);
+  const avg = rs.length ? rs.reduce((s, r) => s + r.score, 0) / rs.length : 0;
+  $("#lsInfo").textContent = rs.length ? rs.length + " แผ่น · เฉลี่ย " + fmt(avg) + " / " + (rs[0].max || "") : "";
+  $("#lsBody").innerHTML = rs.map(r => '<div class="res' + (pend.includes(r.id) ? " pend" : "") + '">' + (r.nameImg ? '<img src="' + r.nameImg + '" alt="">' : '<div style="flex:1"></div>') +
+    '<div><div class="s">' + fmt(r.score) + '</div><div class="n">' + esc(r.name || (r.sid ? "เลข " + r.sid : "แผ่นที่ " + (r.n || "?"))) + (pend.includes(r.id) ? " · ⏳" : "") + "</div></div>" +
+    '<button class="btn sm danger" data-del="' + esc(r.id) + '">ลบ</button></div>').join("") || '<div class="empty">ยังไม่มีผล</div>';
+}
+$("#lsBody").onclick = ev => { const b = ev.target.closest("[data-del]"); if (b) deleteRec(CUR.id, b.dataset.del); };
+
+start();

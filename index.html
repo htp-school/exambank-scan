@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#E8590C">
+<title>สแกนข้อสอบ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--brand:#E8590C;--ink:#9C330A;--soft:#FDECE4;--bg:#f4f3f1;--line:#e3e0dc;--muted:#6b6560;--ok:#1e7a3c;--bad:#b3261e}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:"Sarabun",system-ui,sans-serif;background:var(--bg);color:#1f1b17;font-size:16px;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+button,input,select{font:inherit}
+.btn{border:1px solid var(--line);background:#fff;border-radius:12px;padding:10px 16px;cursor:pointer;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+.btn.big{padding:14px 18px;font-size:18px;width:100%}
+.btn.sm{padding:6px 10px;font-size:14px;border-radius:9px}
+.btn.danger{color:var(--bad)}
+.btn:disabled{opacity:.5}
+.wrap{max-width:520px;margin:0 auto;padding:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px}
+.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted);margin-bottom:12px}
+.f input{font-size:18px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;color:#1f1b17;background:#fff}
+.err{color:var(--bad);font-size:14px}
+.hint{color:var(--muted);font-size:13px}
+.brand{display:flex;align-items:center;gap:10px;margin:14px 0 18px}
+.brand img{height:46px;width:auto}
+.brand b{font-size:19px;display:block;line-height:1.2}
+.top{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+.top b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}
+.exam{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px;cursor:pointer}
+.exam b{display:block;font-size:17px}
+.exam small{color:var(--muted)}
+.exam .go{margin-left:auto;font-size:22px;color:var(--brand)}
+.empty{text-align:center;color:var(--muted);padding:30px 10px}
+/* scanner */
+#vScan{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
+#vScan .top{background:rgba(0,0,0,.6);color:#fff;border:0;position:absolute;left:0;right:0}
+#vScan .top .btn{background:rgba(255,255,255,.15);border-color:transparent;color:#fff}
+.cam{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cam .box{position:relative;max-width:100%;max-height:100%}
+.cam video{display:block;max-width:100vw;max-height:calc(100vh - 210px);width:auto;height:auto}
+.cam canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.msg{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#fff;font-weight:700;font-size:17px;text-shadow:0 1px 4px #000;padding:0 12px}
+.msg.good{color:#7dff9d}
+.panel{background:#fff;border-radius:18px 18px 0 0;padding:12px 14px;padding-bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.counts{display:flex;align-items:center;gap:8px;font-size:15px}
+.counts b{font-size:20px;color:var(--ink)}
+.counts .sp{flex:1}
+.last{display:flex;gap:12px;align-items:center;border:2px solid #9fd3b2;border-radius:14px;padding:8px 10px}
+.last .sc{font-size:34px;font-weight:700;color:var(--ink);line-height:1;white-space:nowrap}
+.last .sc small{font-size:15px;color:var(--muted);font-weight:400}
+.last img{flex:1;min-width:0;height:56px;object-fit:contain;object-position:left;border:1px solid var(--line);border-radius:8px;background:#fff}
+.last .w{color:var(--bad);font-size:13px}
+.row{display:flex;gap:8px}
+.row>*{flex:1}
+.nocam{color:#fff;text-align:center;padding:24px}
+/* results */
+.res{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px}
+.res img{flex:1;min-width:0;height:46px;object-fit:contain;object-position:left}
+.res .s{font-size:22px;font-weight:700;color:var(--ink);min-width:58px;text-align:right}
+.res .n{font-size:12px;color:var(--muted)}
+.res.pend{opacity:.7}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:12px;z-index:50;max-width:90vw;text-align:center;font-size:15px}
+</style>
+</head>
+<body>
+
+<!-- ตั้งค่าครั้งแรก (กรณีเปิดลิงก์ที่ไม่มีที่อยู่เซิร์ฟเวอร์) -->
+<section id="vSetup" class="wrap" hidden>
+  <div class="brand"><img src="icon-192.png" alt=""><div><b>สแกนข้อสอบ</b><span class="hint">ตั้งค่าครั้งแรก</span></div></div>
+  <div class="card">
+    <p style="margin-top:0">เปิดเว็บคลังข้อสอบบนคอมพิวเตอร์ → แท็บ “ตรวจข้อสอบ” → ปุ่ม <b>📱 แอปสแกน</b> แล้วสแกน QR ด้วยมือถือ ระบบจะตั้งค่าให้เอง</p>
+    <p class="hint">หรือวางลิงก์เว็บคลังข้อสอบ (ลงท้ายด้วย /exec) ที่นี่</p>
+    <label class="f">ลิงก์เว็บคลังข้อสอบ<input type="url" id="suUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <button class="btn pri big" id="suGo">บันทึก</button>
+  </div>
+</section>
+
+<!-- ล็อกอิน -->
+<section id="vLogin" class="wrap" hidden>
+  <div class="brand"><img id="lgLogo" src="icon-192.png" alt=""><div><b id="lgSchool">สแกนข้อสอบ</b><span class="hint">แอปตรวจกระดาษคำตอบ</span></div></div>
+  <form class="card" id="lgForm">
+    <label class="f">ชื่อผู้ใช้<input name="u" autocomplete="username" autocapitalize="none" required></label>
+    <label class="f">รหัสผ่าน<input name="p" type="password" autocomplete="current-password" required></label>
+    <div class="err" id="lgErr"></div>
+    <button class="btn pri big" type="submit">เข้าสู่ระบบ</button>
+    <p class="hint" style="margin-bottom:0">ใช้บัญชีเดียวกับเว็บคลังข้อสอบ</p>
+  </form>
+</section>
+
+<!-- เลือกชุดข้อสอบ -->
+<section id="vExams" hidden>
+  <div class="top"><b>เลือกชุดข้อสอบ</b><button class="btn sm" id="exReload">↻</button><button class="btn sm" id="exOut">ออก</button></div>
+  <div class="wrap">
+    <div class="hint" id="exUser" style="margin-bottom:10px"></div>
+    <div id="exList"></div>
+    <p class="hint">สร้างหรือแก้ชุดข้อสอบได้ที่เว็บคลังข้อสอบ แล้วกด ↻</p>
+  </div>
+</section>
+
+<!-- สแกน -->
+<section id="vScan" hidden>
+  <div class="top"><button class="btn sm" id="scBack">‹ กลับ</button><b id="scName"></b><button class="btn sm" id="scTorch" hidden>🔦</button></div>
+  <div class="cam" id="cam">
+    <div class="box"><video id="video" playsinline muted autoplay></video><canvas id="ov"></canvas></div>
+    <div class="msg" id="scMsg">กำลังเปิดกล้อง…</div>
+  </div>
+  <div class="panel">
+    <div class="counts"><span>บันทึกแล้ว <b id="scCount">0</b> แผ่น</span><span class="hint" id="scPend"></span><span class="sp"></span><button class="btn sm" id="scList">📋 ผลทั้งหมด</button></div>
+    <div class="last" id="scLast" hidden></div>
+    <div class="row">
+      <button class="btn" id="scShot">📸 ถ่ายเลย</button>
+      <label class="btn" id="scFileBtn">🖼 ใช้แอปกล้อง<input type="file" accept="image/*" capture="environment" id="scFile" hidden></label>
+    </div>
+  </div>
+</section>
+
+<!-- ผลการตรวจของชุด -->
+<section id="vList" hidden>
+  <div class="top"><button class="btn sm" id="lsBack">‹ กลับไปสแกน</button><b id="lsName"></b></div>
+  <div class="wrap"><div class="hint" id="lsInfo" style="margin-bottom:10px"></div><div id="lsBody"></div>
+    <p class="hint">แก้ชื่อ แก้คำตอบ ใส่คะแนนตอนที่ 2 และดาวน์โหลด CSV ได้ที่เว็บคลังข้อสอบ</p></div>
+</section>
+
+<div id="toast" hidden></div>
+<script src="config.js"></script>
+<script src="jsQR.js"></script>
+<script src="omr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
