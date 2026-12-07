@@ -542,3 +542,143 @@ const OMRScan = (() => {
   }
   return { scan, map, homography, findMarks, pickCorners, guideFor };
 })();
+/* =====================================================================
+   SheetReview — ภาพกระดาษคำตอบที่สแกนแล้ว (ใช้ร่วมกันทั้งเว็บคลังข้อสอบและแอปสแกน)
+   - rectify: ตัดเฉพาะกระดาษ ปรับให้ตรง เป็นภาพขาวดำ (~60–120 KB)
+   - วงกลมสีวาดทับ "ตอนเปิดดู" ตามเฉลยปัจจุบัน (แก้เฉลยภายหลัง สีเปลี่ยนตามเอง)
+   - ข้อที่ไม่แน่ใจ: ฝนจาง / มีรอยลบเหลือ
+   - zip: รวมภาพเป็นไฟล์ ZIP ให้ดาวน์โหลด
+   ===================================================================== */
+const SheetReview = (function () {
+  const PPM = 4.6;          // พิกเซลต่อ มม. ของภาพที่เก็บ (A4 เต็ม ≈ 966×1366)
+  const COL = { ok: "#159947", bad: "#d93025", miss: "#f08c00", multi: "#8e3fd6", none: "#777", edit: "#1d5fbf", unc: "rgba(255,214,0,.38)" };
+
+  function rectify(img, H, L) {
+    const W = Math.round(L.cell.w * PPM), Hh = Math.round(L.cell.h * PPM), iw = img.width, ih = img.height, d = img.data;
+    const lum = new Float32Array(W * Hh), hist = new Uint32Array(256);
+    for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
+      const [u0, v0] = OMRScan.map(H, (i + 0.5) / PPM, (j + 0.5) / PPM);
+      const u = Math.max(0, Math.min(iw - 1.001, u0 - 0.5)), v = Math.max(0, Math.min(ih - 1.001, v0 - 0.5));
+      const x = u | 0, y = v | 0, fx = u - x, fy = v - y, p = (y * iw + x) * 4, q = p + iw * 4;
+      const Y = k => d[k] * 0.3 + d[k + 1] * 0.55 + d[k + 2] * 0.15;
+      const val = (Y(p) * (1 - fx) + Y(p + 4) * fx) * (1 - fy) + (Y(q) * (1 - fx) + Y(q + 4) * fx) * fy;
+      lum[j * W + i] = val; hist[val | 0]++;
+    }
+    // ปรับระดับแสง: กระดาษ → ขาว, หมึก → ดำ (อ่านง่ายขึ้นและไฟล์เล็กลง)
+    const pct = t => { let s = 0; const n = W * Hh * t; for (let k = 0; k < 256; k++) { s += hist[k]; if (s >= n) return k; } return 255; };
+    const lo = pct(0.01), hi = Math.max(lo + 40, pct(0.6) - 4), sc = 255 / (hi - lo);
+    const c = document.createElement("canvas"); c.width = W; c.height = Hh;
+    const g = c.getContext("2d"), out = g.createImageData(W, Hh);
+    for (let k = 0, o = 0; k < lum.length; k++, o += 4) { const v = Math.max(0, Math.min(255, (lum[k] - lo) * sc)); out.data[o] = out.data[o + 1] = out.data[o + 2] = v; out.data[o + 3] = 255; }
+    g.putImageData(out, 0, 0);
+    return c.toDataURL("image/jpeg", 0.55);
+  }
+
+  /* ค่าความเข้มของทุกวง เก็บเป็นตัวอักษร 0–z (36 ระดับ) ข้อละ 4 ตัว */
+  const encFills = fillsA => fillsA.map(f => f.map(v => Math.round(Math.max(0, Math.min(1, v)) * 35).toString(36)).join("")).join("");
+  const fillOf = (rec, i, c) => rec.fl ? parseInt(rec.fl[i * 4 + c] || "0", 36) / 35 : 0;
+  /** ข้อที่ควรให้ครูดู: ฝนจางจนเกือบไม่นับ หรือมีรอยดินสอ/รอยลบในวงอื่นชัดพอสมควร */
+  function uncertain(fillsA, thr, A) {
+    const lo = Math.max(0.12, thr * 0.55), out = [];
+    fillsA.forEach((f, i) => {
+      const a = A[i]; if (a === -1) return;
+      const s = f.slice().sort((x, y) => y - x);
+      if (a === 0 ? s[0] >= lo : (s[1] >= lo || s[0] < thr + 0.08)) out.push(i);
+    });
+    return out;
+  }
+  /** สรุปข้อที่ต้องตรวจ (หลังครูแก้แล้ว ข้อที่แก้ไม่นับ) */
+  function stats(rec) {
+    const ans = rec.ans || [], ed = rec.ed || [];
+    const blank = ans.filter(a => a === 0).length, multi = ans.filter(a => a === -1).length;
+    const unc = (rec.unc || []).filter(i => !ed.includes(i) && ans[i] > 0).length;
+    return { blank, multi, unc, need: blank + multi + unc > 0 };
+  }
+  const statText = s => [s.blank ? "ไม่ตอบ " + s.blank : "", s.multi ? "หลายตัวเลือก " + s.multi : "", s.unc ? "ไม่แน่ใจ " + s.unc : ""].filter(Boolean).join(" · ");
+
+  /** วาดภาพ + วงกลมสี ลง canvas (กว้าง width px) — key = เฉลย [1–4|0] */
+  function draw(cv, im, L, key, rec, width, band) {
+    const W = width || im.naturalWidth || im.width, s = W / L.cell.w, top = band ? Math.round(W * 0.06) : 0;
+    cv.width = W; cv.height = Math.round(L.cell.h * s) + top;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    if (band) {
+      g.fillStyle = "#222"; g.font = "bold " + Math.round(top * 0.5) + "px Sarabun, sans-serif"; g.textBaseline = "middle";
+      g.fillText(band, top * 0.3, top / 2);
+    }
+    g.drawImage(im, 0, top, W, cv.height - top);
+    const P = (x, y) => [x * s, y * s + top], R = L.bd / 2 * s + Math.max(2, s * 0.35);
+    const ring = (x, y, col, wd, dash) => { const [u, v] = P(x, y); g.setLineDash(dash ? [s * 0.8, s * 0.6] : []); g.strokeStyle = col; g.lineWidth = wd * s * 0.22; g.beginPath(); g.arc(u, v, R, 0, 7); g.stroke(); g.setLineDash([]); };
+    const ed = rec.ed || [], unc = rec.unc || [];
+    L.A.forEach((row, i) => {
+      if (i >= (rec.ans || []).length) return;
+      const k = key[i], a = rec.ans[i], x0 = row.c[0][0] - L.bd * 0.8, x1 = row.c[3][0] + L.bd * 0.8;
+      if (unc.includes(i) && !ed.includes(i) && a > 0) { const [u, v] = P(x0, row.y - L.bd * 0.75); g.fillStyle = COL.unc; g.fillRect(u, v, (x1 - x0) * s, L.bd * 1.5 * s); }
+      if (a > 0) ring(row.c[a - 1][0], row.y, !k ? COL.none : a === k ? COL.ok : COL.bad, 3);
+      if (a === -1) row.c.forEach(([x], c) => { if (fillOf(rec, i, c) >= (rec.thr || 0.35) || !rec.fl) ring(x, row.y, COL.multi, 2.6); });
+      if (k && a !== k) ring(row.c[k - 1][0], row.y, a === 0 ? COL.miss : COL.ok, a === 0 ? 3 : 2, a !== 0);
+      if (ed.includes(i)) { const [u, v] = P(row.nx - 7.3, row.y); g.fillStyle = COL.edit; g.beginPath(); g.arc(u, v, s * 0.9, 0, 7); g.fill(); }
+    });
+    return { s, top };
+  }
+  /** แตะบนภาพ → ข้อและตัวเลือกที่ใกล้ที่สุด (px, py เป็นพิกัดใน canvas) */
+  function hit(L, geo, px, py) {
+    const x = px / geo.s, y = (py - geo.top) / geo.s;
+    let best = null;
+    L.A.forEach((row, i) => row.c.forEach(([cx], c) => { const d = Math.hypot(cx - x, row.y - y); if (d < L.bd * 0.9 && (!best || d < best.d)) best = { q: i, c: c + 1, d }; }));
+    return best;
+  }
+  const legend = '<span style="color:' + COL.ok + '">◯ ถูก</span> · <span style="color:' + COL.bad + '">◯ ผิด</span> (เส้นประเขียว = ข้อที่ถูก) · <span style="color:' + COL.miss + '">◯ ไม่ได้ตอบ</span> · <span style="color:' + COL.multi + '">◯ หลายตัวเลือก</span> · <span style="background:' + COL.unc + '">&nbsp;ไม่แน่ใจ&nbsp;</span> · <span style="color:' + COL.edit + '">● ครูแก้</span>';
+
+  /* ---------- ZIP (เก็บแบบไม่บีบอัด — JPEG บีบอัดอยู่แล้ว) ---------- */
+  let CRC;
+  function crc32(b) {
+    if (!CRC) { CRC = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC[n] = c >>> 0; } }
+    let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zip(files) {
+    const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+    const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    files.forEach(f => {
+      const nm = enc.encode(f.name), crc = crc32(f.bytes), n = f.bytes.length;
+      const head = [0x50, 0x4b, 3, 4, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(n), ...u32(n), ...u16(nm.length), ...u16(0)];
+      parts.push(new Uint8Array(head), nm, f.bytes);
+      cen.push(new Uint8Array([0x50, 0x4b, 1, 2, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(n), ...u32(n), ...u16(nm.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), nm);
+      off += head.length + nm.length + n;
+    });
+    const csz = cen.reduce((t, a) => t + a.length, 0);
+    return new Blob([...parts, ...cen, new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...u16(files.length), ...u16(files.length), ...u32(csz), ...u32(off), 0, 0])], { type: "application/zip" });
+  }
+  const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("เปิดภาพไม่ได้")); i.src = src; });
+  const dataBytes = url => { const b = atob(url.split(",")[1]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+  /**
+   * ดาวน์โหลดภาพทั้งชุดเป็น ZIP (ภาพมีวงกลมสีและชื่อ/คะแนนบนหัว)
+   * o = { recs, fetch(ids)→Promise<{id:dataUrl}>, layoutOf(rec), key, label(rec,i), fileName, progress(t) }
+   */
+  async function downloadZip(o) {
+    const recs = o.recs.filter(r => r.img || r.localImg), files = [], cv = document.createElement("canvas");
+    if (!recs.length) throw new Error("ไม่มีภาพกระดาษคำตอบให้ดาวน์โหลด");
+    for (let i = 0; i < recs.length; i += 8) {
+      const part = recs.slice(i, i + 8), need = part.filter(r => !r.localImg).map(r => r.id);
+      o.progress && o.progress("กำลังโหลดภาพ " + Math.min(recs.length, i + 8) + " / " + recs.length + "…");
+      const got = need.length ? await o.fetch(need) : {};
+      for (const r of part) {
+        const url = r.localImg || got[r.id]; if (!url) continue;
+        const im = await loadImg(url), L = o.layoutOf(r);
+        draw(cv, im, L, o.key, r, im.naturalWidth, o.label(r) + "   คะแนน " + (Math.round(r.score * 100) / 100) + " / " + r.max);
+        const nm = String(files.length + 1).padStart(3, "0") + "_" + o.label(r).replace(/[\\/:*?"<>|]+/g, "-") + ".jpg";
+        files.push({ name: nm, bytes: dataBytes(cv.toDataURL("image/jpeg", 0.8)) });
+      }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(zip(files)); a.download = o.fileName + ".zip";
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    return files.length;
+  }
+  const DAYS = 30;
+  /** วันที่เหลือก่อนลบภาพของชุดนี้ (null = ไม่มีภาพ) */
+  function daysLeft(recs) {
+    const t = recs.filter(r => r.img).reduce((m, r) => Math.max(m, r.at || 0), 0);
+    return t ? Math.max(0, Math.ceil((t + DAYS * 864e5 - Date.now()) / 864e5)) : null;
+  }
+  return { rectify, encFills, uncertain, stats, statText, draw, hit, legend, zip, crc32, downloadZip, loadImg, daysLeft, DAYS, COL };
+})();

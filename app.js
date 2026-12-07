@@ -9,6 +9,24 @@ const fmt = n => (Math.round(n * 100) / 100).toString();
 let toastT;
 function toast(m, ms) { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms || 2800); }
 
+/* ---------- ภาพกระดาษคำตอบที่ยังไม่ได้ส่ง: เก็บใน IndexedDB (localStorage จุไม่พอ) ---------- */
+const IMG = (function () {
+  let dbp = null; const mem = new Map();
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("exs_img", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("img");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = (mode, fn) => db().then(d => new Promise((res, rej) => { const t = d.transaction("img", mode), q = fn(t.objectStore("img")); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }));
+  return {
+    put: (k, v) => { mem.set(k, v); return tx("readwrite", st => st.put(v, k)).catch(() => {}); },
+    get: k => mem.has(k) ? Promise.resolve(mem.get(k)) : tx("readonly", st => st.get(k)).catch(() => undefined),
+    del: k => { mem.delete(k); return tx("readwrite", st => st.delete(k)).catch(() => {}); },
+    cache: mem     // ภาพที่โหลดจากเซิร์ฟเวอร์แล้วในรอบนี้ ใช้ซ้ำได้
+  };
+})();
+const SHOWN = new Map();   // recId → dataUrl ที่เคยเปิดดูแล้ว
+
 /* ---------- ที่อยู่เซิร์ฟเวอร์: จาก #api=… ในลิงก์ (QR จากเว็บคลัง) หรือ config.js ---------- */
 (function readHash() {
   const m = /[#&]api=([^&]+)/.exec(location.hash);
@@ -30,10 +48,11 @@ async function call(action, data) {
 }
 
 /* ---------- หน้าจอ ---------- */
-const VIEWS = ["vSetup", "vLogin", "vExams", "vScan", "vList"];
+const VIEWS = ["vSetup", "vLogin", "vExams", "vScan", "vList", "vReview"];
 function show(id) { VIEWS.forEach(v => { $("#" + v).hidden = v !== id; }); }
 
 async function start() {
+  $("#rvLegend").innerHTML = SheetReview.legend;
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   if (!API()) return show("vSetup");
   if (!TOKEN) return showLogin();
@@ -81,7 +100,8 @@ function showExams() {
 function renderExams() {
   const list = EXAMS.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
   $("#exList").innerHTML = list.map(e => '<button class="exam" data-id="' + esc(e.id) + '"><div><b>' + esc(e.name) + "</b><small>ปรนัย " + e.nA + " ข้อ" + (e.nB ? " · เขียนตอบ " + e.nB : "") +
-    (e.subject || e.grade ? " · " + esc([e.subject, e.grade].filter(Boolean).join(" ")) : "") + (e.answers.some(a => !a) ? " · ⚠️ เฉลยไม่ครบ" : "") + '</small></div><span class="go">›</span></button>').join("") ||
+    (e.subject || e.grade ? " · " + esc([e.subject, e.grade].filter(Boolean).join(" ")) : "") + (e.answers.some(a => !a) ? " · ⚠️ เฉลยไม่ครบ" : "") +
+    (e.imgDays != null && e.imgDays <= 7 ? '<br><span style="color:var(--bad)">⚠️ ภาพกระดาษคำตอบจะถูกลบใน ' + e.imgDays + " วัน — ดาวน์โหลดเก็บได้ที่ “ผลทั้งหมด”</span>" : "") + '</small></div><span class="go">›</span></button>').join("") ||
     '<div class="empty">ยังไม่มีชุดข้อสอบ<br>สร้างที่เว็บคลังข้อสอบก่อน แล้วกด ↻</div>';
 }
 async function refreshExams() {
@@ -121,9 +141,13 @@ async function pump() {
     while (queue().length) {
       const q = queue(), j = q[0];
       try {
-        const list = await call("saveResult", { examId: j.examId, rec: j.rec });
+        const img = await IMG.get("p_" + j.rec.id);
+        const list = await call("saveResult", { examId: j.examId, rec: j.rec, img: img || "" });
+        if (img) { SHOWN.set(j.rec.id, img); IMG.del("p_" + j.rec.id); }
         if (CUR && j.examId === CUR.id) RESULTS = list;
-        LS.set("exs_queue", queue().filter(x => x.rec.id !== j.rec.id));
+        const rest = queue(), k = rest.findIndex(x => x.rec.id === j.rec.id);
+        if (k >= 0) rest.splice(k, 1);
+        LS.set("exs_queue", rest);
       } catch (e) {
         if (e.net) break;   // ไม่มีเน็ต: เก็บไว้ ส่งใหม่ทีหลัง
         j.tries = (j.tries || 0) + 1;
@@ -267,7 +291,9 @@ function processImage(img, guide) {
   }
   const seat = r.seat && !/\?/.test(r.seat) ? r.seat : "";
   const n = allResults().reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
-  const rec = scoreRec(e, { id: uid("r"), sid: seat, name: "", nameImg: cropName(img, r.H, r.layout.nameBox), ans: r.A.slice(), p2: 0, n, at: Date.now() });
+  const rec = scoreRec(e, { id: uid("r"), sid: seat, name: "", nameImg: cropName(img, r.H, r.layout.nameBox), ans: r.A.slice(), p2: 0, n, at: Date.now(),
+    fl: SheetReview.encFills(r.fillsA), thr: Math.round(r.thr * 100) / 100, unc: SheetReview.uncertain(r.fillsA, r.thr, r.A), lay: r.qr || "" });
+  try { const sheet = SheetReview.rectify(img, r.H, r.layout); SHOWN.set(rec.id, sheet); IMG.put("p_" + rec.id, sheet); } catch (err) { console.warn(err); }
   const q = queue(); q.push({ examId: e.id, rec }); LS.set("exs_queue", q);
   LAST = { rec, examId: e.id }; renderLast(); updateCounts(); feedback(); pump();
   return true;
@@ -297,12 +323,13 @@ function feedback() {
 function renderLast() {
   const box = $("#scLast"); if (!LAST) { box.hidden = true; return; }
   const r = LAST.rec, e = EXAMS.find(x => x.id === LAST.examId) || CUR;
-  const multi = r.ans.filter(a => a === -1).length, blank = r.ans.filter(a => a === 0).length;
-  const w = [multi ? "ระบายหลายวง " + multi + " ข้อ" : "", blank > e.nA / 3 ? "ว่าง " + blank + " ข้อ" : "", r.sid ? "เลขประจำตัว " + r.sid : ""].filter(Boolean);
+  const st = SheetReview.stats(r), w = SheetReview.statText(st);
   box.hidden = false;
-  box.innerHTML = '<div><div class="sc">' + fmt(r.score) + " <small>/ " + r.max + '</small></div><div class="hint" id="lsState"></div></div><img src="' + r.nameImg + '" alt="">' +
-    '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">' + (w.length ? '<div class="w">' + esc(w.join(" · ")) + "</div>" : "") + '<button class="btn sm danger" id="lastDel">ลบ</button></div>';
+  box.innerHTML = '<div><div class="sc">' + fmt(r.score) + " <small>/ " + r.max + '</small></div><div class="hint" id="lsState"></div></div>' +
+    '<div class="mid"><img src="' + r.nameImg + '" alt="">' + '<div class="' + (st.need ? "w" : "okk") + '">' + (w ? "⚠️ " + esc(w) : "✓ ไม่มีข้อที่ต้องตรวจ") + (r.sid ? " · เลข " + esc(r.sid) : "") + "</div></div>" +
+    '<div style="display:flex;flex-direction:column;gap:4px"><button class="btn sm" id="lastView">🔍 ดู</button><button class="btn sm danger" id="lastDel">ลบ</button></div>';
   $("#lastDel").onclick = () => deleteRec(LAST.examId, r.id);
+  $("#lastView").onclick = () => openReview(LAST.examId, r.id, "scan");
   renderLastState();
 }
 function renderLastState() {
@@ -313,13 +340,13 @@ function renderLastState() {
 async function deleteRec(examId, id) {
   if (!confirm("ลบผลแผ่นนี้?")) return;
   const q = queue(), i = q.findIndex(j => j.rec.id === id);
-  if (i > 0 || (i === 0 && !pumping)) { q.splice(i, 1); LS.set("exs_queue", q); }
+  if (i > 0 || (i === 0 && !pumping)) { q.splice(i, 1); LS.set("exs_queue", q); IMG.del("p_" + id); }
   else {
     while (pumping && queue().some(j => j.rec.id === id)) await new Promise(r => setTimeout(r, 300));
     try { const list = await call("deleteResult", { examId, id }); if (CUR && CUR.id === examId) RESULTS = list; }
     catch (e) { return toast("⚠️ ลบไม่สำเร็จ: " + e.message, 4000); }
   }
-  RESULTS = RESULTS.filter(x => x.id !== id);
+  RESULTS = RESULTS.filter(x => x.id !== id); SHOWN.delete(id);
   if (LAST && LAST.rec.id === id) { LAST = null; renderLast(); }
   updateCounts(); if (!$("#vList").hidden) renderList(); toast("ลบแล้ว");
 }
@@ -328,14 +355,88 @@ $("#scBack").onclick = () => showExams();
 /* ---------- รายการผล ---------- */
 $("#scList").onclick = async () => { stopCamera(); show("vList"); $("#lsName").textContent = CUR.name; renderList(); await loadResults(); renderList(); };
 $("#lsBack").onclick = async () => { show("vScan"); await startCamera(); waitClear = 1; };   // แผ่นเดิมยังอยู่ใต้กล้อง → รอให้เอาออกก่อน
+const recName = r => r.name || (r.sid ? "เลข " + r.sid : "แผ่นที่ " + (r.n || "?"));
+const hasImg = r => !!(r.img || SHOWN.has(r.id) || pendFor(CUR.id).some(x => x.id === r.id));
 function renderList() {
-  const rs = allResults().slice().sort((a, b) => (b.at || 0) - (a.at || 0)), pend = pendFor(CUR.id).map(r => r.id);
-  const avg = rs.length ? rs.reduce((s, r) => s + r.score, 0) / rs.length : 0;
-  $("#lsInfo").textContent = rs.length ? rs.length + " แผ่น · เฉลี่ย " + fmt(avg) + " / " + (rs[0].max || "") : "";
-  $("#lsBody").innerHTML = rs.map(r => '<div class="res' + (pend.includes(r.id) ? " pend" : "") + '">' + (r.nameImg ? '<img src="' + r.nameImg + '" alt="">' : '<div style="flex:1"></div>') +
-    '<div><div class="s">' + fmt(r.score) + '</div><div class="n">' + esc(r.name || (r.sid ? "เลข " + r.sid : "แผ่นที่ " + (r.n || "?"))) + (pend.includes(r.id) ? " · ⏳" : "") + "</div></div>" +
-    '<button class="btn sm danger" data-del="' + esc(r.id) + '">ลบ</button></div>').join("") || '<div class="empty">ยังไม่มีผล</div>';
+  const all = allResults().slice().sort((a, b) => (b.at || 0) - (a.at || 0)), pend = pendFor(CUR.id).map(r => r.id);
+  const only = $("#lsNeed").checked, rs = only ? all.filter(r => SheetReview.stats(r).need) : all;
+  const avg = all.length ? all.reduce((s, r) => s + r.score, 0) / all.length : 0, nNeed = all.filter(r => SheetReview.stats(r).need).length;
+  $("#lsInfo").textContent = all.length ? all.length + " แผ่น · เฉลี่ย " + fmt(avg) + " / " + (all[0].max || "") + (nNeed ? " · ต้องตรวจ " + nNeed + " แผ่น" : "") : "";
+  const dl = SheetReview.daysLeft(all), nImg = all.filter(hasImg).length;
+  $("#lsImg").hidden = !nImg;
+  $("#lsImg").className = "imgbar" + (dl != null && dl <= 7 ? " warn" : "");
+  $("#lsImgT").innerHTML = dl == null ? "ภาพกระดาษคำตอบ " + nImg + " แผ่น (กำลังส่งขึ้นเซิร์ฟเวอร์)" :
+    (dl <= 7 ? "⚠️ " : "") + "ภาพกระดาษคำตอบ " + nImg + " แผ่น จะถูกลบใน <b>" + dl + " วัน</b> หลังสแกนครั้งล่าสุด (คะแนนไม่ลบ)";
+  $("#lsBody").innerHTML = rs.map(r => {
+    const st = SheetReview.stats(r), t = SheetReview.statText(st);
+    return '<div class="res' + (pend.includes(r.id) ? " pend" : "") + '" data-view="' + esc(r.id) + '">' + (r.nameImg ? '<img src="' + r.nameImg + '" alt="">' : '<div style="flex:1"></div>') +
+      '<div><div class="s">' + fmt(r.score) + '</div><div class="n">' + esc(recName(r)) + (pend.includes(r.id) ? " · ⏳" : "") + "</div>" +
+      (t ? '<div class="bad">⚠️ ' + esc(t) + "</div>" : "") + "</div>" +
+      '<div style="display:flex;flex-direction:column;gap:4px">' + (hasImg(r) ? '<button class="btn sm">🔍</button>' : r.imgGone ? '<span class="n">ภาพลบแล้ว</span>' : "") +
+      '<button class="btn sm danger" data-del="' + esc(r.id) + '">ลบ</button></div></div>';
+  }).join("") || '<div class="empty">' + (only && all.length ? "ไม่มีแผ่นที่ต้องตรวจ 👍" : "ยังไม่มีผล") + "</div>";
 }
-$("#lsBody").onclick = ev => { const b = ev.target.closest("[data-del]"); if (b) deleteRec(CUR.id, b.dataset.del); };
+$("#lsNeed").onchange = renderList;
+$("#lsBody").onclick = ev => {
+  const b = ev.target.closest("[data-del]"); if (b) return deleteRec(CUR.id, b.dataset.del);
+  const v = ev.target.closest("[data-view]"); if (v) openReview(CUR.id, v.dataset.view, "list");
+};
+$("#lsZip").onclick = async () => {
+  const btn = $("#lsZip"); btn.disabled = true;
+  try {
+    const e = CUR, recs = await Promise.all(allResults().map(async r => Object.assign({}, r, { localImg: SHOWN.get(r.id) || (pendFor(e.id).some(x => x.id === r.id) ? await IMG.get("p_" + r.id) : null) })));
+    const n = await SheetReview.downloadZip({
+      recs, key: e.answers, layoutOf: r => layoutOf(e, r), label: recName, fileName: "กระดาษคำตอบ-" + e.name,
+      fetch: ids => call("sheetImages", { examId: e.id, ids }), progress: t => toast(t, 60000)
+    });
+    toast("ดาวน์โหลด " + n + " ภาพแล้ว (ไฟล์ ZIP ในโฟลเดอร์ดาวน์โหลด)", 5000);
+  } catch (err) { toast("⚠️ " + err.message, 5000); }
+  finally { btn.disabled = false; }
+};
+
+/* ---------- ดูกระดาษคำตอบที่สแกน + แตะแก้คำตอบ ---------- */
+const layoutOf = (e, r) => { const qi = r.lay && OMR.parse(r.lay); return OMR.layout(qi || specOf(e)); };
+let RV = null;
+async function openReview(examId, id, from) {
+  const e = EXAMS.find(x => x.id === examId) || CUR, src = allResults().concat(LAST ? [LAST.rec] : []).find(r => r.id === id);
+  if (!src) return;
+  if (from === "scan") stopCamera();
+  RV = { e, rec: JSON.parse(JSON.stringify(src)), from, dirty: false, im: null, geo: null, L: layoutOf(e, src) };
+  show("vReview"); $("#rvName").textContent = recName(src); $("#rvSave").hidden = true;
+  $("#rvMsg").textContent = "กำลังโหลดภาพ…"; $("#rvCv").hidden = true; rvHead();
+  let url = SHOWN.get(id) || await IMG.get("p_" + id);
+  if (!url && src.img) { try { url = (await call("sheetImages", { examId, ids: [id] }))[id]; if (url) SHOWN.set(id, url); } catch (err) { $("#rvMsg").textContent = "⚠️ " + err.message; return; } }
+  if (!RV || RV.rec.id !== id) return;
+  if (!url) { $("#rvMsg").textContent = src.imgGone ? "ภาพกระดาษแผ่นนี้ถูกลบแล้ว (เก็บไว้ " + SheetReview.DAYS + " วัน) — คะแนนและคำตอบยังอยู่ครบ" : "ไม่มีภาพของแผ่นนี้"; return; }
+  RV.im = await SheetReview.loadImg(url); $("#rvMsg").textContent = ""; $("#rvCv").hidden = false; rvDraw();
+}
+function rvHead() {
+  const r = RV.rec, st = SheetReview.stats(r), t = SheetReview.statText(st);
+  $("#rvHead").innerHTML = '<span class="sc">' + fmt(r.score) + " <small>/ " + r.max + "</small></span> <span>ถูก " + r.correct + " / " + RV.e.nA + "</span>" +
+    '<div class="' + (st.need ? "bad" : "okk") + '">' + (t ? "⚠️ " + esc(t) : "✓ ไม่มีข้อที่ต้องตรวจ") + "</div>";
+}
+function rvDraw() { if (RV && RV.im) RV.geo = SheetReview.draw($("#rvCv"), RV.im, RV.L, RV.e.answers, RV.rec); }
+$("#rvCv").onclick = ev => {
+  if (!RV || !RV.geo) return;
+  const cv = $("#rvCv"), b = cv.getBoundingClientRect(), k = cv.width / b.width;
+  const h = SheetReview.hit(RV.L, RV.geo, (ev.clientX - b.left) * k, (ev.clientY - b.top) * k);
+  if (!h) return;
+  const r = RV.rec; r.ans[h.q] = r.ans[h.q] === h.c ? 0 : h.c;
+  r.ed = [...new Set([...(r.ed || []), h.q])];
+  scoreRec(RV.e, r); RV.dirty = true; $("#rvSave").hidden = false; rvHead(); rvDraw();
+  toast("ข้อ " + (h.q + 1) + " → " + (r.ans[h.q] ? "ตอบ " + r.ans[h.q] : "ไม่ตอบ"), 1500);
+};
+$("#rvSave").onclick = () => {
+  const r = RV.rec, q = queue(); q.push({ examId: RV.e.id, rec: r }); LS.set("exs_queue", q);
+  RESULTS = RESULTS.map(x => x.id === r.id ? r : x);
+  if (LAST && LAST.rec.id === r.id) LAST.rec = r;
+  RV.dirty = false; $("#rvSave").hidden = true; toast("บันทึกแล้ว · " + fmt(r.score) + " คะแนน"); pump(); updateCounts();
+};
+$("#rvBack").onclick = async () => {
+  if (RV && RV.dirty && !confirm("ยังไม่ได้บันทึกการแก้ไข ออกเลยไหม?")) return;
+  const from = RV ? RV.from : "list"; RV = null;
+  if (from === "scan") { show("vScan"); renderLast(); await startCamera(); waitClear = 1; }
+  else { show("vList"); renderList(); }
+};
 
 start();

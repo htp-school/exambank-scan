@@ -58,6 +58,20 @@ button,input,select{font:inherit}
 .last .sc small{font-size:15px;color:var(--muted);font-weight:400}
 .last img{flex:1;min-width:0;height:56px;object-fit:contain;object-position:left;border:1px solid var(--line);border-radius:8px;background:#fff}
 .last .w{color:var(--bad);font-size:13px}
+.last .mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.last .mid img{flex:none;width:100%}
+.okk{color:var(--ok);font-size:13px}
+.bad{color:var(--bad);font-size:13px}
+.imgbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px}
+.imgbar.warn{background:#fff4e5;border-color:#f0b35a}
+.imgbar span{flex:1 1 200px}
+.ck{display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:10px}
+#vReview .wrap{padding-bottom:40px}
+#rvHead{margin:4px 0 8px}
+#rvHead .sc{font-size:28px;font-weight:700;color:var(--ink)}
+#rvHead .sc small{font-size:15px;color:var(--muted);font-weight:400}
+#rvCv{width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;touch-action:manipulation}
+.legend{font-size:13px;line-height:1.7;margin:6px 0}
 .row{display:flex;gap:8px}
 .row>*{flex:1}
 .nocam{color:#fff;text-align:center;padding:24px}
@@ -66,6 +80,7 @@ button,input,select{font:inherit}
 .res img{flex:1;min-width:0;height:46px;object-fit:contain;object-position:left}
 .res .s{font-size:22px;font-weight:700;color:var(--ink);min-width:58px;text-align:right}
 .res .n{font-size:12px;color:var(--muted)}
+.res{cursor:pointer}
 .res.pend{opacity:.7}
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:12px;z-index:50;max-width:90vw;text-align:center;font-size:15px}
 </style>
@@ -125,8 +140,23 @@ button,input,select{font:inherit}
 <!-- ผลการตรวจของชุด -->
 <section id="vList" hidden>
   <div class="top"><button class="btn sm" id="lsBack">‹ กลับไปสแกน</button><b id="lsName"></b></div>
-  <div class="wrap"><div class="hint" id="lsInfo" style="margin-bottom:10px"></div><div id="lsBody"></div>
-    <p class="hint">แก้ชื่อ แก้คำตอบ ใส่คะแนนตอนที่ 2 และดาวน์โหลด CSV ได้ที่เว็บคลังข้อสอบ</p></div>
+  <div class="wrap"><div class="hint" id="lsInfo" style="margin-bottom:10px"></div>
+    <div class="imgbar" id="lsImg" hidden><span id="lsImgT"></span><button class="btn sm" id="lsZip">⬇ ดาวน์โหลดภาพ (ZIP)</button></div>
+    <label class="ck"><input type="checkbox" id="lsNeed"> เฉพาะแผ่นที่ต้องตรวจ (ไม่ตอบ / หลายตัวเลือก / ไม่แน่ใจ)</label>
+    <div id="lsBody"></div>
+    <p class="hint">แตะแผ่นใดก็ได้เพื่อดูภาพกระดาษและแก้คำตอบ · แก้ชื่อ ใส่คะแนนตอนที่ 2 และดาวน์โหลด CSV ได้ที่เว็บคลังข้อสอบ</p></div>
+</section>
+
+<!-- ดูกระดาษคำตอบที่สแกน -->
+<section id="vReview" hidden>
+  <div class="top"><button class="btn sm" id="rvBack">‹ กลับ</button><b id="rvName"></b><button class="btn sm pri" id="rvSave" hidden>💾 บันทึก</button></div>
+  <div class="wrap">
+    <div id="rvHead"></div>
+    <div class="hint" id="rvMsg"></div>
+    <canvas id="rvCv"></canvas>
+    <div class="legend" id="rvLegend"></div>
+    <p class="hint">แตะวงบนภาพเพื่อแก้คำตอบข้อนั้น (แตะวงที่เลือกอยู่ซ้ำ = ไม่ตอบ) แล้วกด 💾 บันทึก</p>
+  </div>
 </section>
 
 <div id="toast" hidden></div>
