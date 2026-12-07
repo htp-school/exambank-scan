@@ -186,13 +186,33 @@ function frameData(src, maxSide) {
   g.drawImage(src, 0, 0, work.width, work.height);
   return g.getImageData(0, 0, work.width, work.height);
 }
+/** วาดกรอบมุมนำสายตา (แบบ ZipGrade): ให้ครูวางสี่เหลี่ยมดำทั้ง 4 ลงในกรอบมุม */
+function drawGuide(g, guide, hit) {
+  const L = guide.r * 0.55;
+  guide.pts.forEach(([x, y], i) => {
+    const sx = i === 0 || i === 3 ? 1 : -1, sy = i < 2 ? 1 : -1, ok = hit && hit[i];
+    g.lineWidth = 5; g.strokeStyle = ok ? "#2ecc71" : "rgba(255,255,255,.9)"; g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 4;
+    g.beginPath(); g.moveTo(x - sx * L * 0.25, y + sy * L); g.lineTo(x - sx * L * 0.25, y - sy * L * 0.25); g.lineTo(x + sx * L, y - sy * L * 0.25); g.stroke();
+    g.setLineDash([6, 6]); g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, guide.r, 0, 7); g.globalAlpha = .35; g.stroke(); g.globalAlpha = 1; g.setLineDash([]);
+  });
+  g.shadowBlur = 0;
+}
+/** กรอบนำสำหรับภาพเต็ม: ใช้ตำแหน่งมุมที่เจอในภาพย่อ (แคบ) หรือกรอบมาตรฐาน (ตอนกดถ่ายเอง) */
+function fullGuide(img, small, corners) {
+  if (!corners) return OMRScan.guideFor(img.width, img.height);
+  const k = img.width / small.width;
+  return { pts: corners.map(([x, y]) => [x * k, y * k]), r: Math.max(img.width, img.height) * 0.05 };
+}
+let small = null;
 function scanLoop() {
   if (!stream) return;
   const v = $("#video"), msg = $("#scMsg");
   if (v.videoWidth && !busy) {
-    const img = frameData(v, 640), r = OMRScan.scan(img, () => null, true);
+    const img = frameData(v, 640), guide = OMRScan.guideFor(img.width, img.height), r = OMRScan.scan(img, () => null, true, guide);
+    small = { width: img.width, height: img.height };
     const ov = $("#ov"); ov.width = img.width; ov.height = img.height;
     const g = ov.getContext("2d"); g.clearRect(0, 0, ov.width, ov.height);
+    drawGuide(g, guide, r.ok ? [1, 1, 1, 1] : null);
     if (r.ok && waitClear) {
       waitClear = 1; msg.className = "msg good"; msg.textContent = "✓ บันทึกแล้ว — เปลี่ยนเป็นแผ่นถัดไป";
     } else if (r.ok) {
@@ -204,13 +224,14 @@ function scanLoop() {
     } else {
       stable = 0; lastQ = null;
       if (waitClear && ++waitClear > 3) waitClear = 0;
-      if (!waitClear) { msg.className = "msg"; msg.textContent = "ส่องให้เห็นสี่เหลี่ยมดำครบ 4 มุม"; }
+      if (!waitClear) { msg.className = "msg"; msg.textContent = "วางสี่เหลี่ยมดำทั้ง 4 ให้อยู่ในกรอบมุมบนจอ"; }
     }
   }
   loopT = setTimeout(scanLoop, 200);
 }
 function captureLive() {
-  const ok = processImage(frameData($("#video"), 2400));
+  const img = frameData($("#video"), 2400);
+  const ok = processImage(img, small ? fullGuide(img, small, lastQ) : null);
   stable = 0; lastQ = null; if (ok) waitClear = 1;
   loopT = setTimeout(scanLoop, ok ? 900 : 400);
 }
@@ -227,7 +248,7 @@ $("#scFile").onchange = async ev => {
 };
 
 /* ---------- อ่าน 1 แผ่น → บันทึกทันที ---------- */
-function processImage(img) {
+function processImage(img, guide) {
   let e = CUR;
   const r = OMRScan.scan(img, qi => {
     if (!qi) return specOf(e);
@@ -237,7 +258,7 @@ function processImage(img) {
       CUR = e = o; $("#scName").textContent = o.name; RESULTS = []; loadResults(); toast("สลับเป็นชุด “" + o.name + "” ตาม QR บนกระดาษ", 3500);
     }
     return qi;
-  });
+  }, false, guide);
   if (!r.ok) {
     const qi = OMR.parse(r.qr);
     $("#scMsg").className = "msg";

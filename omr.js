@@ -250,7 +250,7 @@ const OMRScan = (() => {
         if (v < mean * 0.7 && v < 160) bin[y * w + x] = 1;
       }
     }
-    const lab = new Int32Array(n), stack = new Int32Array(n), cands = [];
+    const lab = new Int32Array(n), stack = new Int32Array(n), pix = new Int32Array(n), cands = [];
     const minS = Math.max(4, M * 0.006), maxS = M * 0.09;
     let id = 0;
     for (let p = 0; p < n; p++) {
@@ -259,7 +259,7 @@ const OMRScan = (() => {
       let area = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
       while (sp) {
         const q = stack[--sp], x = q % w, y = (q / w) | 0;
-        area++; sx += x; sy += y;
+        pix[area] = q; area++; sx += x; sy += y;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         if (x > 0 && bin[q - 1] && !lab[q - 1]) { lab[q - 1] = id; stack[sp++] = q - 1; }
         if (x < w - 1 && bin[q + 1] && !lab[q + 1]) { lab[q + 1] = id; stack[sp++] = q + 1; }
@@ -267,10 +267,23 @@ const OMRScan = (() => {
         if (y < h - 1 && bin[q + w] && !lab[q + w]) { lab[q + w] = id; stack[sp++] = q + w; }
       }
       const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-      if (bw < minS || bh < minS || bw > maxS || bh > maxS) continue;
-      const asp = bw / bh, fill = area / (bw * bh);
-      if (asp < 0.6 || asp > 1.67 || fill < 0.8) continue;
-      cands.push({ x: sx / area, y: sy / area, area, s: Math.sqrt(area) });
+      if (bw < minS || bh < minS || bw > maxS * 1.42 || bh > maxS * 1.42) continue;
+      // กรอบสี่เหลี่ยมที่เล็กที่สุดเมื่อหมุนได้ทุกมุม (ลอง 16 มุม 0–84°) → สี่เหลี่ยมดำที่วางเอียงยังเต็มกรอบ ~100%
+      // วงกลมที่ฝน/รอยดินสอเต็มกรอบได้ไม่เกิน ~80% จึงไม่ถูกนับเป็นมุมกระดาษ
+      let best = Infinity, bA = 1;
+      for (let k = 0; k < 16; k++) {
+        const a = k * Math.PI / 32, c = Math.cos(a), sn = Math.sin(a);
+        let p0 = Infinity, p1 = -Infinity, q0 = Infinity, q1 = -Infinity;
+        for (let t = 0; t < area; t++) {
+          const qq = pix[t], x = qq % w, y = (qq / w) | 0, u = x * c + y * sn, v = y * c - x * sn;
+          if (u < p0) p0 = u; if (u > p1) p1 = u; if (v < q0) q0 = v; if (v > q1) q1 = v;
+        }
+        const A = (p1 - p0 + 1) * (q1 - q0 + 1);
+        if (A < best) { best = A; bA = (p1 - p0 + 1) / (q1 - q0 + 1); }
+      }
+      const side = Math.sqrt(best), fill = area / best;
+      if (side < minS || side > maxS || bA < 0.6 || bA > 1.67 || fill < (side < 14 ? 0.8 : 0.86)) continue;   // สี่เหลี่ยมเล็กในภาพ ขอบหยักมาก ใช้เกณฑ์เดิม
+      cands.push({ x: sx / area, y: sy / area, area, s: Math.sqrt(area), fill });
     }
     return cands;
   }
@@ -295,9 +308,34 @@ const OMRScan = (() => {
     if (size < 0.01 || size > 0.05) return -1;
     return A * (1 - Math.abs(asp - 0.686)) * (mn / mx);
   }
-  function pickCorners(cands, w, h, ok) {
+  /** กรอบนำสายตาบนจอ (แบบ ZipGrade): จุดกึ่งกลางสี่เหลี่ยมดำทั้ง 4 ควรอยู่ใกล้มุมกรอบนี้
+      กรอบแนวตั้งสัดส่วน 1.48 (ทุกขนาดกระดาษ — แบบ 2 แผ่น/หน้าให้วางกระดาษตามแนวตั้ง) */
+  function guideFor(w, h) {
+    const port = h >= w, A = 1.48;
+    let gw = port ? Math.min(w * 0.8, h * 0.84 / A) : Math.min(w * 0.84, h * 0.8 * A), gh = port ? gw * A : gw / A;
+    const cx = w / 2, cy = h / 2;
+    return { pts: [[cx - gw / 2, cy - gh / 2], [cx + gw / 2, cy - gh / 2], [cx + gw / 2, cy + gh / 2], [cx - gw / 2, cy + gh / 2]], r: Math.min(gw, gh) * 0.3 };
+  }
+  /* แบบมีกรอบนำ: หาแต่ละมุมเฉพาะในวงรอบมุมกรอบนั้น เลือกจุดที่อยู่ "นอกสุด" ของแต่ละมุม */
+  function pickGuided(cands, w, h, guide) {
+    const cx = guide.pts.reduce((s, p) => s + p[0], 0) / 4, cy = guide.pts.reduce((s, p) => s + p[1], 0) / 4;
+    const per = guide.pts.map(([gx, gy]) => {
+      const dx = gx - cx, dy = gy - cy, dl = Math.hypot(dx, dy);
+      return cands.filter(c => Math.hypot(c.x - gx, c.y - gy) <= guide.r)
+        .sort((a, b) => ((b.x - cx) * dx + (b.y - cy) * dy) / dl - ((a.x - cx) * dx + (a.y - cy) * dy) / dl).slice(0, 4);
+    });
+    if (per.some(g => !g.length)) return [];
+    const found = [];
+    for (const a of per[0]) for (const b of per[1]) for (const c of per[2]) for (const d of per[3]) {
+      const s = quadScore([a, b, c, d], w, h);
+      if (s > 0) found.push({ s, q: [a, b, c, d] });
+    }
+    return found.sort((x, y) => y.s - x.s).slice(0, 8).map(f => f.q.map(c => [c.x, c.y]));
+  }
+  function pickCorners(cands, w, h, ok, guide) {
     cands = ok ? cands.filter(ok) : cands;
     if (cands.length < 4) return [];
+    if (guide) return pickGuided(cands, w, h, guide);
     // ลองใช้ขนาดของสี่เหลี่ยมแต่ละอันเป็นเกณฑ์ เลือกเฉพาะอันที่ขนาดใกล้กัน แล้วหาจุดสุดขอบ 4 ทิศ
     // (กันกรณีมีของสีดำ/เงาอยู่นอกกระดาษ)
     const sizes = [...new Set(cands.map(c => Math.round(Math.log(c.area) * 4)))];
@@ -405,7 +443,7 @@ const OMRScan = (() => {
    * img: ImageData (ภาพเต็ม)  →  { ok, msg, corners, H, qr, layout, A:[ค่า 1–4 | 0 ว่าง | -1 หลายวง], seat, fillsA }
    * getLayout(qrInfo|null) → spec ของกระดาษ {v,nA,nB,D,per,head,inst,seat} (อ่าน QR ได้ ส่ง qrInfo คืนได้เลย)
    */
-  function scan(img, getLayout, quick) {
+  function scan(img, getLayout, quick, guide) {
     const w = img.width, h = img.height, R = redChannel(img);
     // หาสี่เหลี่ยมบนภาพย่อ (เร็วกว่า) แล้วขยายพิกัดกลับ
     // รอบสี่เหลี่ยมมุมต้องสว่างกว่าตัวสี่เหลี่ยมชัดเจน (กระดาษขาวล้อมรอบ)
@@ -463,7 +501,7 @@ const OMRScan = (() => {
         for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) Rs[y * sw + x] = R[Math.min(h - 1, Math.round(y / k)) * w + Math.min(w - 1, Math.round(x / k))];
         marks = findMarks(Rs, sw, sh).map(c => ({ ...c, x: c.x / k, y: c.y / k, area: c.area / k / k, s: c.s / k }));
       } else marks = findMarks(R, w, h);
-      const list = pickCorners(marks, w, h, ringOk);
+      const list = pickCorners(marks, w, h, ringOk, guide);
       // อ่าน QR ได้ = ยืนยันแน่นอน, ไม่งั้นใช้ลายขาวดำตรงตำแหน่ง QR
       q = quick ? (list.find(qq => qrTexture(qq) > 60) || null) : null;
       if (!quick) for (const qq of list.slice(0, 5)) { const f = findQR(qq); if (f) { q = qq; found = f; break; } }
@@ -502,5 +540,5 @@ const OMRScan = (() => {
     if (!qr && (!L.seat.length || unk >= L.D / 2) && blank >= A.length * 0.8) return { ok: false, msg: "ภาพเล็กหรือไม่ชัดเกินไป ถ่ายให้ใกล้ขึ้นจนกระดาษเต็มจอ", marks };
     return { ok: true, corners: q, H, qr, qi, layout: L, A, seat, fillsA, thr, via: found ? found.via : "texture" };
   }
-  return { scan, map, homography, findMarks, pickCorners };
+  return { scan, map, homography, findMarks, pickCorners, guideFor };
 })();
