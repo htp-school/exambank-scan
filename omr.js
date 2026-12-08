@@ -153,13 +153,13 @@ function sheetSpec(e) {
  */
 function omrSheetHTML(o, key) {
   const L = OMR.layout({ v: 2, nA: o.nA, nB: o.nB, D: o.D, per: o.per, head: o.head, inst: o.inst, seat: o.seat, foot: o.foot });
-  const per = L.spec.per, cells = per === 4 ? [[0, 0], [105, 0], [0, 148.5], [105, 148.5]] : per === 2 ? [[0, 0], [0, 148.5]] : [[0, 0]];
+  const per = L.spec.per, cells = o.half ? [[0, 0]] : per === 4 ? [[0, 0], [105, 0], [0, 148.5], [105, 148.5]] : per === 2 ? [[0, 0], [0, 148.5]] : [[0, 0]];
   const cell = omrCellHTML(o, L, key);
   const mm = v => (+v).toFixed(2) + "mm";
   let h = '<section class="page sheet omr">';
   (key ? cells.slice(0, 1) : cells).forEach(([x, y]) => { h += '<div class="ocell" style="left:' + mm(x) + ";top:" + mm(y) + ";width:" + mm(L.cell.w) + ";height:" + mm(L.cell.h) + ";font-size:" + (14 * L.fz).toFixed(2) + 'pt">' + cell + "</div>"; });
-  if (!key && per >= 2) h += '<div class="ocut h" style="top:148.5mm"><span>✂</span></div>';
-  if (!key && per === 4) h += '<div class="ocut v" style="left:105mm"><span>✂</span></div>';
+  if (!key && !o.half && per >= 2) h += '<div class="ocut h" style="top:148.5mm"><span>✂</span></div>';
+  if (!key && !o.half && per === 4) h += '<div class="ocut v" style="left:105mm"><span>✂</span></div>';
   h += "</section>";
   const tmp = document.createElement("div"); tmp.innerHTML = h; return tmp.firstElementChild;
 }
@@ -215,7 +215,7 @@ function omrCellHTML(o, L, key) {
     const [bx, by, bw, bh] = r.box, a = key && o.openAns ? o.openAns[k] : "";
     h += at(bx, by, bw, bh, "oans", a ? rich(String(a).replace(/\n/g, " ").replace(/\\dfrac/g, "\\tfrac")) : "");
   });
-  if (L.foot) h += at(L.foot.x, L.foot.y, L.foot.w, L.foot.h, "ofoot", '<b>คะแนน</b><span class="bx"></span><span class="mx">เต็ม ' + (o.nA * o.ptA + o.nB * o.ptB + (o.essay ? o.essay.n * o.essay.pt : 0)) + "</span>" + (per === 1 ? '<span class="sg">ผู้ตรวจ<span class="d2"></span></span>' : ""));
+  if (L.foot) h += at(L.foot.x, L.foot.y, L.foot.w, L.foot.h, "ofoot", '<b>คะแนน</b><span class="bx"></span><span class="mx">เต็ม ' + (o.nA * o.ptA + o.nB * o.ptB) + "</span>" + (per === 1 ? '<span class="sg">ผู้ตรวจ<span class="d2"></span></span>' : ""));
   h += at(L.idLine.x, L.idLine.y, L.idLine.w, L.idLine.h, "oid", "รหัสชุด " + esc(o.id));
   return h;
 }
@@ -314,7 +314,13 @@ const OMRScan = (() => {
     const port = h >= w, A = 1.48;
     let gw = port ? Math.min(w * 0.8, h * 0.84 / A) : Math.min(w * 0.84, h * 0.8 * A), gh = port ? gw * A : gw / A;
     const cx = w / 2, cy = h / 2;
-    return { pts: [[cx - gw / 2, cy - gh / 2], [cx + gw / 2, cy - gh / 2], [cx + gw / 2, cy + gh / 2], [cx - gw / 2, cy + gh / 2]], r: Math.min(gw, gh) * 0.3 };
+    const g = { pts: [[cx - gw / 2, cy - gh / 2], [cx + gw / 2, cy - gh / 2], [cx + gw / 2, cy + gh / 2], [cx - gw / 2, cy + gh / 2]], r: Math.min(gw, gh) * 0.3 };
+    // กระดาษครึ่งหน้า (ข้อฝนครึ่งบน + ข้อเขียนครึ่งล่าง) ถ่ายทั้งแผ่นแนวตั้ง: มุมของส่วนข้อฝนอยู่ครึ่งบนของกรอบ
+    if (port) {
+      const X = u => cx - gw / 2 + u * gw, Y = v => cy - gh / 2 + v * gh;
+      g.alt = { pts: [[X(-0.03), Y(-0.02)], [X(1.03), Y(-0.02)], [X(1.03), Y(0.464)], [X(-0.03), Y(0.464)]], r: Math.min(gw, gh * 0.48) * 0.3 };
+    }
+    return g;
   }
   /* แบบมีกรอบนำ: หาแต่ละมุมเฉพาะในวงรอบมุมกรอบนั้น เลือกจุดที่อยู่ "นอกสุด" ของแต่ละมุม */
   function pickGuided(cands, w, h, guide) {
@@ -501,7 +507,8 @@ const OMRScan = (() => {
         for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) Rs[y * sw + x] = R[Math.min(h - 1, Math.round(y / k)) * w + Math.min(w - 1, Math.round(x / k))];
         marks = findMarks(Rs, sw, sh).map(c => ({ ...c, x: c.x / k, y: c.y / k, area: c.area / k / k, s: c.s / k }));
       } else marks = findMarks(R, w, h);
-      const list = pickCorners(marks, w, h, ringOk, guide);
+      let list = pickCorners(marks, w, h, ringOk, guide);
+      if (!list.length && guide && guide.alt) list = pickCorners(marks, w, h, ringOk, guide.alt);
       // อ่าน QR ได้ = ยืนยันแน่นอน, ไม่งั้นใช้ลายขาวดำตรงตำแหน่ง QR
       // กล้องสดมีกรอบนำ: มุมถูกจำกัดตำแหน่งแล้ว ใช้เกณฑ์ลาย QR ต่ำลง (ภาพจากวิดีโอมักนุ่ม) — อ่านจริงจะตรวจซ้ำอีกครั้ง
       q = quick ? (list.find(qq => qrTexture(qq) > (guide ? 30 : 60)) || null) : null;

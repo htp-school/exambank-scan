@@ -111,15 +111,27 @@ function setStu(list) {
   STU = new Map();
   (list || []).forEach(x => { STU.set(x.id, x); const k = "#" + Number(x.id); if (!STU.has(k)) STU.set(k, x); });
 }
-setStu(LS.get("exs_stu", []));
+/* เก็บแยกตามระดับชั้น: โหลดเฉพาะชั้นของชุดข้อสอบในเครื่องนี้ จำไว้ในเครื่องตามรุ่นข้อมูล (ใช้ได้ตอนออฟไลน์) */
+let STUG = LS.get("exs_stug", {});   // { "ม.1": {v, rows:[[id,name,room,no],...]} }
+function applyStu() { setStu(Object.values(STUG).flatMap(x => (x.rows || []).map(r => ({ id: r[0], name: r[1], cls: r[2] || "", no: r[3] || "" })))); }
+applyStu();
 const stuOf = sid => (sid && /^\d+$/.test(sid) ? STU.get(String(sid)) || STU.get("#" + Number(sid)) : null) || null;
 const stuText = x => x.name + (x.cls || x.no ? " (" + [x.cls, x.no && "เลขที่ " + x.no].filter(Boolean).join(" ") + ")" : "");
 async function refreshStudents() {
-  try { const l = await call("students"); LS.set("exs_stu", (l || []).map(x => ({ id: x.id, name: x.name, cls: x.cls, no: x.no }))); setStu(l); } catch (e) {}   // เซิร์ฟเวอร์รุ่นเก่ายังไม่มีคำสั่งนี้ → ข้าม
+  try {
+    const ix = await call("stuIndex"), all = Object.keys(ix.grades || {}), norm = g => String(g || "").replace(/\s+/g, "");
+    const want = new Set();
+    EXAMS.forEach(e => { const g = norm(e.grade).split("/")[0], hit = all.filter(x => norm(x) === g); (hit.length ? hit : all).forEach(x => want.add(x)); });
+    const next = {};
+    for (const g of want) {
+      const m = ix.grades[g];
+      next[g] = STUG[g] && STUG[g].v === m.v ? STUG[g] : await call("stuGrade", { g }).then(r => ({ v: r.v, rows: r.rows }));
+    }
+    STUG = next; LS.set("exs_stug", STUG); applyStu();
+  } catch (e) {}   // ออฟไลน์/เซิร์ฟเวอร์รุ่นเก่า → ใช้ของที่จำไว้
 }
 async function refreshExams() {
-  refreshStudents();
-  try { EXAMS = await call("scanExams"); LS.set("exs_exams", EXAMS); renderExams(); }
+  try { EXAMS = await call("scanExams"); LS.set("exs_exams", EXAMS); renderExams(); refreshStudents(); }
   catch (e) { if (!e.net || !EXAMS.length) toast("⚠️ " + e.message, 4000); else toast("ออฟไลน์: ใช้รายชื่อชุดที่บันทึกไว้ในเครื่อง"); }
 }
 $("#exReload").onclick = () => refreshExams().then(() => toast("อัปเดตแล้ว"));
@@ -130,7 +142,7 @@ const specOf = e => Object.assign({ v: 2, nA: e.nA, nB: e.nB, D: e.D }, e.fit ||
 function scoreRec(e, rec) {
   let c = 0;
   for (let k = 0; k < e.nA; k++) if (e.answers[k] && rec.ans[k] === e.answers[k]) c++;
-  rec.correct = c; rec.score = c * e.ptA + (+rec.p2 || 0); rec.max = e.nA * e.ptA + e.nB * e.ptB + (+e.essayMax || 0); return rec;
+  rec.correct = c; rec.score = c * e.ptA + (+rec.p2 || 0); rec.max = e.nA * e.ptA + e.nB * e.ptB; return rec;
 }
 
 /* ---------- ผลการตรวจ (ในเครื่อง + เซิร์ฟเวอร์) ---------- */
@@ -385,7 +397,7 @@ function processImage(img, guide, quiet) {
   }
   const seat = r.seat && !/\?/.test(r.seat) ? r.seat : "";
   const n = allResults().reduce((m, x) => Math.max(m, x.n || 0), 0) + 1;
-  const rec = scoreRec(e, { id: uid("r"), sid: seat, name: "", nameImg: cropName(img, r.H, r.layout.nameBox), ans: r.A.slice(), p2: 0, n, at: Date.now(),
+  const rec = scoreRec(e, { id: uid("r"), sid: seat, name: "", nameImg: stuOf(seat) ? "" : cropName(img, r.H, r.layout.nameBox), ans: r.A.slice(), p2: 0, n, at: Date.now(),
     fl: SheetReview.encFills(r.fillsA), thr: Math.round(r.thr * 100) / 100, unc: SheetReview.uncertain(r.fillsA, r.thr, r.A), lay: r.qr || "", rev: +e.rev || 0 });
   PENDING.push({ examId: e.id, rec });
   LAST = { rec, examId: e.id }; renderLast(); updateCounts(); feedback();
@@ -427,7 +439,7 @@ function renderLast() {
   const st = SheetReview.stats(r), w = SheetReview.statText(st);
   box.hidden = false;
   box.innerHTML = '<div><div class="sc">' + fmt(r.score) + " <small>/ " + r.max + '</small></div><div class="hint" id="lsState"></div></div>' +
-    '<div class="mid"><img src="' + r.nameImg + '" alt="">' + '<div class="' + (st.need ? "w" : "okk") + '">' + (w ? "⚠️ " + esc(w) : "✓ ไม่มีข้อที่ต้องตรวจ") + (r.sid ? " · " + esc(stuOf(r.sid) ? stuText(stuOf(r.sid)) : "เลข " + r.sid) : "") + "</div></div>" +
+    '<div class="mid">' + (r.nameImg ? '<img src="' + r.nameImg + '" alt="">' : stuOf(r.sid) ? "<b>" + esc(stuOf(r.sid).name) + "</b>" : "") + '<div class="' + (st.need ? "w" : "okk") + '">' + (w ? "⚠️ " + esc(w) : "✓ ไม่มีข้อที่ต้องตรวจ") + (r.sid ? " · " + esc(stuOf(r.sid) ? stuText(stuOf(r.sid)) : "เลข " + r.sid) : "") + "</div></div>" +
     '<div style="display:flex;flex-direction:column;gap:4px"><button class="btn sm" id="lastView">🔍 ดู</button><button class="btn sm danger" id="lastDel">ลบ</button></div>';
   $("#lastDel").onclick = () => deleteRec(LAST.examId, r.id);
   $("#lastView").onclick = () => openReview(LAST.examId, r.id, "scan");
