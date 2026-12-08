@@ -39,25 +39,44 @@ button,input,select{font:inherit}
 .exam small{color:var(--muted)}
 .exam .go{margin-left:auto;font-size:22px;color:var(--brand)}
 .empty{text-align:center;color:var(--muted);padding:30px 10px}
-/* scanner */
-#vScan{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
-#vScan .top{background:rgba(0,0,0,.6);color:#fff;border:0;position:absolute;left:0;right:0}
-#vScan .top .btn{background:rgba(255,255,255,.15);border-color:transparent;color:#fff}
-.cam{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.cam .box{position:relative;max-width:100%;max-height:100%}
-.cam video{display:block;max-width:100vw;max-height:calc(100vh - 210px);width:auto;height:auto}
+/* scanner: กล้องเต็มจอ */
+#vScan{position:fixed;inset:0;background:#000;color:#fff;overflow:hidden}
+.cam{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.cam .box{position:relative;width:100%;height:100%;touch-action:manipulation}
+.cam video{display:block;width:100%;height:100%;object-fit:fill}
 .cam canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.msg{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:#fff;font-weight:700;font-size:17px;text-shadow:0 1px 4px #000;padding:0 12px}
+#focusRing{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border:2px solid #ffd54a;border-radius:50%;pointer-events:none}
+#focusRing.go{animation:fr .8s ease-out}
+@keyframes fr{from{transform:scale(1.6);opacity:1}to{transform:scale(1);opacity:.2}}
+.stop{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));background:linear-gradient(rgba(0,0,0,.65),transparent)}
+.stop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;text-shadow:0 1px 3px #000}
+.ib{width:42px;height:42px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:22px;cursor:pointer;flex:none}
+.ib.on{background:#ffd54a;color:#000}
+.msg{position:absolute;left:0;right:0;top:calc(62px + env(safe-area-inset-top));text-align:center;font-weight:700;font-size:17px;text-shadow:0 1px 4px #000,0 0 2px #000;padding:0 14px;pointer-events:none}
 .msg.good{color:#7dff9d}
-.panel{background:#fff;border-radius:18px 18px 0 0;padding:12px 14px;padding-bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
-.counts{display:flex;align-items:center;gap:8px;font-size:15px}
-.counts b{font-size:20px;color:var(--ink)}
-.counts .sp{flex:1}
-.last{display:flex;gap:12px;align-items:center;border:2px solid #9fd3b2;border-radius:14px;padding:8px 10px}
-.last .sc{font-size:34px;font-weight:700;color:var(--ink);line-height:1;white-space:nowrap}
-.last .sc small{font-size:15px;color:var(--muted);font-weight:400}
-.last img{flex:1;min-width:0;height:56px;object-fit:contain;object-position:left;border:1px solid var(--line);border-radius:8px;background:#fff}
-.last .w{color:var(--bad);font-size:13px}
+.msg.warn{color:#ffd166}
+#scRes{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(0,0,0,.72);border-radius:20px;padding:14px 24px;text-align:center;min-width:170px;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+#scRes .big{font-size:56px;font-weight:700;line-height:1;color:#fff}
+#scRes .big small{font-size:22px;color:#ddd;font-weight:400}
+#scRes .sub{font-size:15px;color:#ddd;margin-top:4px}
+#scRes .wr{font-size:14px;color:#ffd166;margin-top:4px}
+.panel{position:absolute;left:0;right:0;bottom:0;padding:10px 14px;padding-bottom:max(12px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.75) 35%);display:flex;flex-direction:column;gap:8px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cnt{flex:1;display:flex;flex-direction:column;align-items:flex-start;background:none;border:0;color:#fff;text-align:left;cursor:pointer;padding:0;min-width:0}
+.cnt b{font-size:26px;line-height:1}
+.cnt span{font-size:12px;opacity:.85}
+.cnt small{font-size:12px;color:#ffd166}
+.shutter{width:70px;height:70px;border-radius:50%;border:5px solid #fff;background:rgba(255,255,255,.25);cursor:pointer;flex:none}
+.shutter:active{background:#fff}
+.ib2{flex:1;display:flex;justify-content:flex-end;font-size:28px;cursor:pointer}
+.last{display:flex;gap:10px;align-items:center;background:rgba(255,255,255,.95);color:#1f1b17;border-radius:14px;padding:6px 10px}
+.last .sc{font-size:26px;font-weight:700;color:var(--ink);line-height:1;white-space:nowrap}
+.last .sc small{font-size:13px;color:var(--muted);font-weight:400}
+.last img{flex:1;min-width:0;height:40px;object-fit:contain;object-position:left;border:1px solid var(--line);border-radius:6px;background:#fff}
+.last .w{color:var(--bad);font-size:12px}
+.last .hint{font-size:12px}
+.row{display:flex;gap:8px}
+.row>*{flex:1}
 .last .mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .last .mid img{flex:none;width:100%}
 .okk{color:var(--ok);font-size:13px}
@@ -72,9 +91,6 @@ button,input,select{font:inherit}
 #rvHead .sc small{font-size:15px;color:var(--muted);font-weight:400}
 #rvCv{width:100%;border:1px solid var(--line);border-radius:8px;background:#fff;touch-action:manipulation}
 .legend{font-size:13px;line-height:1.7;margin:6px 0}
-.row{display:flex;gap:8px}
-.row>*{flex:1}
-.nocam{color:#fff;text-align:center;padding:24px}
 /* results */
 .res{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px}
 .res img{flex:1;min-width:0;height:46px;object-fit:contain;object-position:left}
@@ -120,19 +136,20 @@ button,input,select{font:inherit}
   </div>
 </section>
 
-<!-- สแกน -->
+<!-- สแกน: กล้องเต็มจอ -->
 <section id="vScan" hidden>
-  <div class="top"><button class="btn sm" id="scBack">‹ กลับ</button><b id="scName"></b><button class="btn sm" id="scTorch" hidden>🔦</button></div>
   <div class="cam" id="cam">
-    <div class="box"><video id="video" playsinline muted autoplay></video><canvas id="ov"></canvas></div>
-    <div class="msg" id="scMsg">กำลังเปิดกล้อง…</div>
+    <div class="box" id="camBox"><video id="video" playsinline muted autoplay></video><canvas id="ov"></canvas><div id="focusRing" hidden></div>
+      <div id="scRes" hidden></div></div>
   </div>
+  <div class="stop"><button class="ib" id="scBack" aria-label="กลับ">‹</button><b id="scName"></b><button class="ib" id="scTorch" hidden aria-label="ไฟฉาย">🔦</button></div>
+  <div class="msg" id="scMsg">กำลังเปิดกล้อง…</div>
   <div class="panel">
-    <div class="counts"><span>บันทึกแล้ว <b id="scCount">0</b> แผ่น</span><span class="hint" id="scPend"></span><span class="sp"></span><button class="btn sm" id="scList">📋 ผลทั้งหมด</button></div>
     <div class="last" id="scLast" hidden></div>
-    <div class="row">
-      <button class="btn" id="scShot">📸 ถ่ายเลย</button>
-      <label class="btn" id="scFileBtn">🖼 ใช้แอปกล้อง<input type="file" accept="image/*" capture="environment" id="scFile" hidden></label>
+    <div class="bar">
+      <button class="cnt" id="scList"><b id="scCount">0</b><span>แผ่น · ผลทั้งหมด</span><small id="scPend"></small></button>
+      <button class="shutter" id="scShot" aria-label="ถ่ายเลย"></button>
+      <label class="ib2" id="scFileBtn" title="เลือกรูป / ใช้แอปกล้อง">🖼<input type="file" accept="image/*" capture="environment" id="scFile" hidden></label>
     </div>
   </div>
 </section>
@@ -141,10 +158,13 @@ button,input,select{font:inherit}
 <section id="vList" hidden>
   <div class="top"><button class="btn sm" id="lsBack">‹ กลับไปสแกน</button><b id="lsName"></b></div>
   <div class="wrap"><div class="hint" id="lsInfo" style="margin-bottom:10px"></div>
+    <div class="imgbar warn" id="lsWarn" hidden></div>
+    <div class="imgbar warn" id="lsStale" hidden></div>
     <div class="imgbar" id="lsImg" hidden><span id="lsImgT"></span><button class="btn sm" id="lsZip">⬇ ดาวน์โหลดภาพ (ZIP)</button></div>
     <label class="ck"><input type="checkbox" id="lsNeed"> เฉพาะแผ่นที่ต้องตรวจ (ไม่ตอบ / หลายตัวเลือก / ไม่แน่ใจ)</label>
     <div id="lsBody"></div>
-    <p class="hint">แตะแผ่นใดก็ได้เพื่อดูภาพกระดาษและแก้คำตอบ · แก้ชื่อ ใส่คะแนนตอนที่ 2 และดาวน์โหลด CSV ได้ที่เว็บคลังข้อสอบ</p></div>
+    <div class="imgbar" id="lsDiagBar" hidden><span id="lsDiagT"></span><button class="btn sm" id="lsDiag">📤 ดาวน์โหลด (ZIP)</button><button class="btn sm" id="lsDiagClr">ล้าง</button></div>
+    <p class="hint">แสดงเฉพาะผลที่คุณตรวจ · แตะแผ่นใดก็ได้เพื่อดูภาพกระดาษและแก้คำตอบ · แก้ชื่อ ใส่คะแนนตอนที่ 2 และดาวน์โหลด CSV ได้ที่เว็บคลังข้อสอบ</p></div>
 </section>
 
 <!-- ดูกระดาษคำตอบที่สแกน -->

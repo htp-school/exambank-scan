@@ -503,13 +503,16 @@ const OMRScan = (() => {
       } else marks = findMarks(R, w, h);
       const list = pickCorners(marks, w, h, ringOk, guide);
       // อ่าน QR ได้ = ยืนยันแน่นอน, ไม่งั้นใช้ลายขาวดำตรงตำแหน่ง QR
-      q = quick ? (list.find(qq => qrTexture(qq) > 60) || null) : null;
+      // กล้องสดมีกรอบนำ: มุมถูกจำกัดตำแหน่งแล้ว ใช้เกณฑ์ลาย QR ต่ำลง (ภาพจากวิดีโอมักนุ่ม) — อ่านจริงจะตรวจซ้ำอีกครั้ง
+      q = quick ? (list.find(qq => qrTexture(qq) > (guide ? 30 : 60)) || null) : null;
       if (!quick) for (const qq of list.slice(0, 5)) { const f = findQR(qq); if (f) { q = qq; found = f; break; } }
       if (!quick && !q) q = list.find(qq => qrTexture(qq) > 60) || null;
       if (q || k === 1) break;
     }
-    if (!q) return { ok: false, msg: "ไม่พบสี่เหลี่ยมดำครบ 4 มุม", marks };
-    if (quick) return { ok: true, corners: q };
+    // มุมไหนของกรอบนำเจอสี่เหลี่ยมดำแล้วบ้าง (ให้กรอบมุมเปลี่ยนสีทีละมุม)
+    const hits = guide ? guide.pts.map(([gx, gy]) => marks.some(c => Math.hypot(c.x - gx, c.y - gy) <= guide.r && ringOk(c))) : null;
+    if (!q) return { ok: false, msg: "ไม่พบสี่เหลี่ยมดำครบ 4 มุม", marks, hits };
+    if (quick) return { ok: true, corners: q, hits: [true, true, true, true] };
     let qr = null, qi = null, dst = null, lay;
     if (found || (found = findQR(q))) { qr = found.qr; qi = found.qi; dst = found.dst; }
     lay = getLayout(qi);
