@@ -40,9 +40,9 @@ const OMR = (() => {
   function layout2(s) {
     const F = FMT[s.per] || FMT[1], per = FMT[s.per] ? +s.per : 1;
     const nA = clamp(s.nA, 0, 90), nB = clamp(s.nB, 0, 30), D = clamp(s.D || 5, 3, 8);
-    const head = clamp(s.head, 0, 2), inst = !!s.inst, seat = !!s.seat, fz = F.fz;
+    const head = clamp(s.head, 0, 2), inst = !!s.inst, seat = !!s.seat, fz = F.fz, foot0 = s.foot !== false;
     const { W, H, ix, iy, fs } = F;
-    const L = { v: 2, spec: { v: 2, nA, nB, D, per, head, inst, seat }, F, cell: { w: W, h: H }, nA, nB, D, fz,
+    const L = { v: 2, spec: { v: 2, nA, nB, D, per, head, inst, seat, foot: foot0 }, F, cell: { w: W, h: H }, nA, nB, D, fz,
       fid: [[ix, iy], [W - ix, iy], [W - ix, H - iy], [ix, H - iy]], fs, bd: F.bd, sd: F.sd, A: [], B: [], seat: [], seatCols: [], blocks: [], ok: true, why: "" };
     const cx0 = ix + fs / 2 + 1.8, cx1 = W - ix - fs / 2 - 1.8, cy0 = iy - fs / 2, cy1 = H - iy + fs / 2;
     L.box = { cx0, cx1, cy0, cy1 };
@@ -56,7 +56,7 @@ const OMR = (() => {
     L.nameBox = [cx0 - 1, cy0 + headH - 1, lw + 2, 2 * lh + 2];
     let y = cy0 + Math.max(F.qs, headH + 2 * lh) + 2;
     if (inst) { const ih = per === 4 ? 9.5 : 8.5 * fz + 1; L.inst = { x: cx0, y, w: cx1 - cx0, h: ih }; y += ih + 2; }
-    const foot = head && per !== 4;
+    const foot = foot0 && head && per !== 4;   // ช่องคะแนน/ผู้ตรวจ (ปิดได้: QR มีธง n)
     const yId = cy1 - 3.4;
     L.idLine = { x: cx0, y: yId, w: cx1 - cx0, h: 3.4 };
     const yB = yId - 0.8 - (foot ? 10.5 * fz : 0);
@@ -121,13 +121,13 @@ const OMR = (() => {
     if (typeof s !== "object") return layoutV1(s, nB, D);
     return s.v === 1 ? layoutV1(s.nA, s.nB, s.D) : layout2(s);
   }
-  /* QR v2: EXB|2|examId|nA|nB|D|per|h{0-2}[i][s]   (v1: EXB|1|examId|nA|nB|D) */
-  const payload = o => ["EXB", 2, o.id, o.nA, o.nB, o.D, o.per || 1, "h" + (o.head | 0) + (o.inst ? "i" : "") + (o.seat ? "s" : "")].join("|");
+  /* QR v2: EXB|2|examId|nA|nB|D|per|h{0-2}[i][s][n]   (n = ไม่มีช่องคะแนน/ผู้ตรวจท้ายแผ่น · v1: EXB|1|examId|nA|nB|D) */
+  const payload = o => ["EXB", 2, o.id, o.nA, o.nB, o.D, o.per || 1, "h" + (o.head | 0) + (o.inst ? "i" : "") + (o.seat ? "s" : "") + (o.foot === false ? "n" : "")].join("|");
   function parse(s) {
     const p = String(s || "").split("|");
     if (p[0] !== "EXB" || p.length < 6) return null;
     const r = { v: +p[1], id: p[2], nA: +p[3], nB: +p[4], D: +p[5] };
-    if (r.v >= 2) { const f = p[7] || ""; r.per = +p[6] || 1; r.head = +((/h(\d)/.exec(f) || [])[1] || 0); r.inst = f.includes("i"); r.seat = f.includes("s"); }
+    if (r.v >= 2) { const f = p[7] || ""; r.per = +p[6] || 1; r.head = +((/h(\d)/.exec(f) || [])[1] || 0); r.inst = f.includes("i"); r.seat = f.includes("s"); r.foot = !f.includes("n"); }
     return r;
   }
   return { layout, payload, parse, FMT };
@@ -145,19 +145,19 @@ function omrQR(text) {
 /** ข้อมูลรูปแบบกระดาษจากชุดข้อสอบ (ค่าเริ่มต้นสำหรับชุดเดิม) */
 function sheetSpec(e) {
   const s = e.sheet || {};
-  return { per: [1, 2, 4].includes(+s.per) ? +s.per : 1, head: s.head != null ? +s.head : (+e.sheetHeader === 3 ? 1 : 2), inst: s.inst !== false, seat: s.seat !== false };
+  return { per: [1, 2, 4].includes(+s.per) ? +s.per : 1, head: s.head != null ? +s.head : (+e.sheetHeader === 3 ? 1 : 2), inst: s.inst !== false, seat: s.seat !== false, foot: s.foot !== false };
 }
 /**
  * o = { id, nA, nB, D, per, head, inst, seat, ptA, ptB, answers:[1-4|0], openAns:[text], title, sub, school, logo, fill?, fillSeat? }
  * key = true → พิมพ์เป็นกระดาษเฉลย (แผ่นเดียว)
  */
 function omrSheetHTML(o, key) {
-  const L = OMR.layout({ v: 2, nA: o.nA, nB: o.nB, D: o.D, per: o.per, head: o.head, inst: o.inst, seat: o.seat });
+  const L = OMR.layout({ v: 2, nA: o.nA, nB: o.nB, D: o.D, per: o.per, head: o.head, inst: o.inst, seat: o.seat, foot: o.foot });
   const per = L.spec.per, cells = per === 4 ? [[0, 0], [105, 0], [0, 148.5], [105, 148.5]] : per === 2 ? [[0, 0], [0, 148.5]] : [[0, 0]];
   const cell = omrCellHTML(o, L, key);
   const mm = v => (+v).toFixed(2) + "mm";
   let h = '<section class="page sheet omr">';
-  (key ? cells.slice(0, 1) : cells).forEach(([x, y]) => { h += '<div class="ocell" style="left:' + mm(x) + ";top:" + mm(y) + ";width:" + mm(L.cell.w) + ";height:" + mm(L.cell.h) + ";font-size:" + (10.5 * L.fz).toFixed(2) + 'pt">' + cell + "</div>"; });
+  (key ? cells.slice(0, 1) : cells).forEach(([x, y]) => { h += '<div class="ocell" style="left:' + mm(x) + ";top:" + mm(y) + ";width:" + mm(L.cell.w) + ";height:" + mm(L.cell.h) + ";font-size:" + (14 * L.fz).toFixed(2) + 'pt">' + cell + "</div>"; });
   if (!key && per >= 2) h += '<div class="ocut h" style="top:148.5mm"><span>✂</span></div>';
   if (!key && per === 4) h += '<div class="ocut v" style="left:105mm"><span>✂</span></div>';
   h += "</section>";
@@ -215,7 +215,7 @@ function omrCellHTML(o, L, key) {
     const [bx, by, bw, bh] = r.box, a = key && o.openAns ? o.openAns[k] : "";
     h += at(bx, by, bw, bh, "oans", a ? rich(String(a).replace(/\n/g, " ").replace(/\\dfrac/g, "\\tfrac")) : "");
   });
-  if (L.foot) h += at(L.foot.x, L.foot.y, L.foot.w, L.foot.h, "ofoot", '<b>คะแนน</b><span class="bx"></span><span class="mx">เต็ม ' + (o.nA * o.ptA + o.nB * o.ptB) + "</span>" + (per === 1 ? '<span class="sg">ผู้ตรวจ<span class="d2"></span></span>' : ""));
+  if (L.foot) h += at(L.foot.x, L.foot.y, L.foot.w, L.foot.h, "ofoot", '<b>คะแนน</b><span class="bx"></span><span class="mx">เต็ม ' + (o.nA * o.ptA + o.nB * o.ptB + (o.essay ? o.essay.n * o.essay.pt : 0)) + "</span>" + (per === 1 ? '<span class="sg">ผู้ตรวจ<span class="d2"></span></span>' : ""));
   h += at(L.idLine.x, L.idLine.y, L.idLine.w, L.idLine.h, "oid", "รหัสชุด " + esc(o.id));
   return h;
 }

@@ -1,6 +1,6 @@
 /* เก็บไฟล์แอปไว้ในเครื่อง: เปิดได้เร็วและเปิดได้แม้ไม่มีเน็ต (ผลสแกนจะรอส่งเมื่อเน็ตกลับมา)
    แก้ไฟล์แอปแล้วให้เปลี่ยนเลขเวอร์ชันด้านล่าง */
-const V = "exs-v6";
+const V = "exs-v7";
 const FILES = ["./", "index.html", "app.js", "omr.js", "jsQR.js", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

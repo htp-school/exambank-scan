@@ -105,7 +105,20 @@ function renderExams() {
     (e.imgDays != null && e.imgDays <= 7 ? '<br><span style="color:var(--bad)">⚠️ ภาพกระดาษคำตอบจะถูกลบใน ' + e.imgDays + " วัน — ดาวน์โหลดเก็บได้ที่ “ผลทั้งหมด”</span>" : "") + '</small></div><span class="go">›</span></button>').join("") ||
     '<div class="empty">ยังไม่มีชุดข้อสอบ<br>สร้างที่เว็บคลังข้อสอบก่อน แล้วกด ↻</div>';
 }
+/* ---------- รายชื่อนักเรียน (จากเว็บคลังข้อสอบ) — ฝนเลขประจำตัวแล้วขึ้นชื่อ ---------- */
+let STU = new Map();
+function setStu(list) {
+  STU = new Map();
+  (list || []).forEach(x => { STU.set(x.id, x); const k = "#" + Number(x.id); if (!STU.has(k)) STU.set(k, x); });
+}
+setStu(LS.get("exs_stu", []));
+const stuOf = sid => (sid && /^\d+$/.test(sid) ? STU.get(String(sid)) || STU.get("#" + Number(sid)) : null) || null;
+const stuText = x => x.name + (x.cls || x.no ? " (" + [x.cls, x.no && "เลขที่ " + x.no].filter(Boolean).join(" ") + ")" : "");
+async function refreshStudents() {
+  try { const l = await call("students"); LS.set("exs_stu", (l || []).map(x => ({ id: x.id, name: x.name, cls: x.cls, no: x.no }))); setStu(l); } catch (e) {}   // เซิร์ฟเวอร์รุ่นเก่ายังไม่มีคำสั่งนี้ → ข้าม
+}
 async function refreshExams() {
+  refreshStudents();
   try { EXAMS = await call("scanExams"); LS.set("exs_exams", EXAMS); renderExams(); }
   catch (e) { if (!e.net || !EXAMS.length) toast("⚠️ " + e.message, 4000); else toast("ออฟไลน์: ใช้รายชื่อชุดที่บันทึกไว้ในเครื่อง"); }
 }
@@ -117,7 +130,7 @@ const specOf = e => Object.assign({ v: 2, nA: e.nA, nB: e.nB, D: e.D }, e.fit ||
 function scoreRec(e, rec) {
   let c = 0;
   for (let k = 0; k < e.nA; k++) if (e.answers[k] && rec.ans[k] === e.answers[k]) c++;
-  rec.correct = c; rec.score = c * e.ptA + (+rec.p2 || 0); rec.max = e.nA * e.ptA + e.nB * e.ptB; return rec;
+  rec.correct = c; rec.score = c * e.ptA + (+rec.p2 || 0); rec.max = e.nA * e.ptA + e.nB * e.ptB + (+e.essayMax || 0); return rec;
 }
 
 /* ---------- ผลการตรวจ (ในเครื่อง + เซิร์ฟเวอร์) ---------- */
@@ -319,7 +332,7 @@ function showResult(img, res) {
   });
   const st = SheetReview.stats(rec), t = SheetReview.statText(st), box = $("#scRes");
   box.innerHTML = '<div class="big">' + fmt(rec.score) + "<small> / " + rec.max + "</small></div>" +
-    '<div class="sub">ถูก ' + rec.correct + " / " + CUR.nA + (rec.sid ? " · เลข " + esc(rec.sid) : " · แผ่นที่ " + rec.n) + "</div>" + (t ? '<div class="wr">⚠️ ' + esc(t) + "</div>" : "");
+    '<div class="sub">ถูก ' + rec.correct + " / " + CUR.nA + (rec.sid ? " · เลข " + esc(rec.sid) : " · แผ่นที่ " + rec.n) + "</div>" + (stuOf(rec.sid) ? '<div class="sub"><b>' + esc(stuText(stuOf(rec.sid))) + "</b></div>" : "") + (t ? '<div class="wr">⚠️ ' + esc(t) + "</div>" : "");
   box.hidden = false;
   setMsg("✓ บันทึกแล้ว — เปลี่ยนเป็นแผ่นถัดไป", "good");
   holdUntil = Date.now() + (st.need ? 2600 : 1600);
@@ -414,7 +427,7 @@ function renderLast() {
   const st = SheetReview.stats(r), w = SheetReview.statText(st);
   box.hidden = false;
   box.innerHTML = '<div><div class="sc">' + fmt(r.score) + " <small>/ " + r.max + '</small></div><div class="hint" id="lsState"></div></div>' +
-    '<div class="mid"><img src="' + r.nameImg + '" alt="">' + '<div class="' + (st.need ? "w" : "okk") + '">' + (w ? "⚠️ " + esc(w) : "✓ ไม่มีข้อที่ต้องตรวจ") + (r.sid ? " · เลข " + esc(r.sid) : "") + "</div></div>" +
+    '<div class="mid"><img src="' + r.nameImg + '" alt="">' + '<div class="' + (st.need ? "w" : "okk") + '">' + (w ? "⚠️ " + esc(w) : "✓ ไม่มีข้อที่ต้องตรวจ") + (r.sid ? " · " + esc(stuOf(r.sid) ? stuText(stuOf(r.sid)) : "เลข " + r.sid) : "") + "</div></div>" +
     '<div style="display:flex;flex-direction:column;gap:4px"><button class="btn sm" id="lastView">🔍 ดู</button><button class="btn sm danger" id="lastDel">ลบ</button></div>';
   $("#lastDel").onclick = () => deleteRec(LAST.examId, r.id);
   $("#lastView").onclick = () => openReview(LAST.examId, r.id, "scan");
@@ -443,7 +456,7 @@ $("#scBack").onclick = () => showExams();
 /* ---------- รายการผล ---------- */
 $("#scList").onclick = async () => { stopCamera(); show("vList"); $("#lsName").textContent = CUR.name; renderList(); await loadResults(); renderList(); };
 $("#lsBack").onclick = async () => { show("vScan"); await startCamera(); waitClear = 1; };   // แผ่นเดิมยังอยู่ใต้กล้อง → รอให้เอาออกก่อน
-const recName = r => r.name || (r.sid ? "เลข " + r.sid : "แผ่นที่ " + (r.n || "?"));
+const recName = r => r.name || (stuOf(r.sid) ? stuText(stuOf(r.sid)) : r.sid ? "เลข " + r.sid : "แผ่นที่ " + (r.n || "?"));
 const hasImg = r => !!(r.img || SHOWN.has(r.id) || pendFor(CUR.id).some(x => x.id === r.id));
 function renderList() {
   renderDiag();
