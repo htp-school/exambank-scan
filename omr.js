@@ -42,19 +42,21 @@ const OMR = (() => {
     const nA = clamp(s.nA, 0, 90), nB = clamp(s.nB, 0, 30), D = clamp(s.D || 5, 3, 8);
     const head = clamp(s.head, 0, 2), inst = !!s.inst, seat = !!s.seat, fz = F.fz, foot0 = s.foot !== false;
     const { W, H, ix, iy, fs } = F;
-    const L = { v: 2, spec: { v: 2, nA, nB, D, per, head, inst, seat, foot: foot0 }, F, cell: { w: W, h: H }, nA, nB, D, fz,
+    // v3 = หัวกระดาษสูงขึ้น ช่องชื่อ–ชั้น–เลขที่ใหญ่และห่างขึ้น (แผ่นที่พิมพ์แบบ v2 ไปแล้วยังอ่านด้วยตำแหน่งเดิม)
+    const v3 = +s.v >= 3, V = v3 ? 3 : 2;
+    const L = { v: V, spec: { v: V, nA, nB, D, per, head, inst, seat, foot: foot0 }, F, cell: { w: W, h: H }, nA, nB, D, fz,
       fid: [[ix, iy], [W - ix, iy], [W - ix, H - iy], [ix, H - iy]], fs, bd: F.bd, sd: F.sd, A: [], B: [], seat: [], seatCols: [], blocks: [], ok: true, why: "" };
     const cx0 = ix + fs / 2 + 1.8, cx1 = W - ix - fs / 2 - 1.8, cy0 = iy - fs / 2, cy1 = H - iy + fs / 2;
     L.box = { cx0, cx1, cy0, cy1 };
     L.qr = { x: cx1 - F.qs, y: cy0, s: F.qs };
     // ---- แถบบน: หัวกระดาษ + ช่องชื่อ (ซ้ายของ QR)
     const lw = L.qr.x - 3 - cx0;
-    const headH = head === 2 ? (per === 4 ? 10.5 : per === 2 ? 12 : 15) : head === 1 ? (per === 4 ? 6.5 : 7.5 * fz + 0.5) : 0;
-    const lh = 6.4 * fz;
+    const headH = head === 2 ? (per === 4 ? (v3 ? 12 : 10.5) : per === 2 ? (v3 ? 14 : 12) : (v3 ? 17 : 15)) : head === 1 ? (per === 4 ? (v3 ? 7.5 : 6.5) : 7.5 * fz + (v3 ? 1.5 : 0.5)) : 0;
+    const lh = (v3 ? 8.6 : 6.4) * fz, fgap = head && v3 ? 2.5 * fz : 0;
     L.head = head ? { x: cx0, y: cy0 - 0.5, w: lw, h: headH } : null;
-    L.fields = { x: cx0, y: cy0 + headH, w: lw, h: 2 * lh, lh };
-    L.nameBox = [cx0 - 1, cy0 + headH - 1, lw + 2, 2 * lh + 2];
-    let y = cy0 + Math.max(F.qs, headH + 2 * lh) + 2;
+    L.fields = { x: cx0, y: cy0 + headH + fgap, w: lw, h: 2 * lh, lh };
+    L.nameBox = [cx0 - 1, cy0 + headH + fgap - 1, lw + 2, 2 * lh + 2];
+    let y = cy0 + Math.max(F.qs, headH + fgap + 2 * lh) + 2;
     if (inst) { const ih = per === 4 ? 9.5 : 8.5 * fz + 1; L.inst = { x: cx0, y, w: cx1 - cx0, h: ih }; y += ih + 2; }
     const foot = foot0 && head && per !== 4;   // ช่องคะแนน/ผู้ตรวจ (ปิดได้: QR มีธง n)
     const yId = cy1 - 3.4;
@@ -122,7 +124,7 @@ const OMR = (() => {
     return s.v === 1 ? layoutV1(s.nA, s.nB, s.D) : layout2(s);
   }
   /* QR v2: EXB|2|examId|nA|nB|D|per|h{0-2}[i][s][n]   (n = ไม่มีช่องคะแนน/ผู้ตรวจท้ายแผ่น · v1: EXB|1|examId|nA|nB|D) */
-  const payload = o => ["EXB", 2, o.id, o.nA, o.nB, o.D, o.per || 1, "h" + (o.head | 0) + (o.inst ? "i" : "") + (o.seat ? "s" : "") + (o.foot === false ? "n" : "")].join("|");
+  const payload = o => ["EXB", +o.v >= 3 ? 3 : 2, o.id, o.nA, o.nB, o.D, o.per || 1, "h" + (o.head | 0) + (o.inst ? "i" : "") + (o.seat ? "s" : "") + (o.foot === false ? "n" : "")].join("|");
   function parse(s) {
     const p = String(s || "").split("|");
     if (p[0] !== "EXB" || p.length < 6) return null;
@@ -152,7 +154,7 @@ function sheetSpec(e) {
  * key = true → พิมพ์เป็นกระดาษเฉลย (แผ่นเดียว)
  */
 function omrSheetHTML(o, key) {
-  const L = OMR.layout({ v: 2, nA: o.nA, nB: o.nB, D: o.D, per: o.per, head: o.head, inst: o.inst, seat: o.seat, foot: o.foot });
+  const L = OMR.layout({ v: o.v || 2, nA: o.nA, nB: o.nB, D: o.D, per: o.per, head: o.head, inst: o.inst, seat: o.seat, foot: o.foot });
   const per = L.spec.per, cells = o.half ? [[0, 0]] : per === 4 ? [[0, 0], [105, 0], [0, 148.5], [105, 148.5]] : per === 2 ? [[0, 0], [0, 148.5]] : [[0, 0]];
   const cell = omrCellHTML(o, L, key);
   const mm = v => (+v).toFixed(2) + "mm";
@@ -178,11 +180,11 @@ function omrCellHTML(o, L, key) {
     const hd = L.head;
     if (s.head === 2) {
       const logo = o.logo && per !== 4 ? imgTag(o.logo) : "";
-      h += at(hd.x, hd.y, hd.w, hd.h, "oh h2", logo + '<div class="tx"><div class="t1">กระดาษคำตอบ' + badge + '</div><div class="t2">' + esc(o.title) + '</div><div class="t3">' + esc([o.sub, per === 1 ? o.school : ""].filter(Boolean).join(" · ")) + "</div></div>");
-    } else h += at(hd.x, hd.y, hd.w, hd.h, "oh h1", '<div class="tx"><div class="t2">' + esc(o.title) + badge + '</div><div class="t3">' + esc(o.sub) + "</div></div>");
+      h += at(hd.x, hd.y, hd.w, hd.h, "oh h2" + (L.v >= 3 ? " v3" : ""), logo + '<div class="tx"><div class="t1">กระดาษคำตอบ' + badge + '</div><div class="t2">' + esc(o.title) + '</div><div class="t3">' + esc([o.sub, per === 1 ? o.school : ""].filter(Boolean).join(" · ")) + "</div></div>");
+    } else h += at(hd.x, hd.y, hd.w, hd.h, "oh h1" + (L.v >= 3 ? " v3" : ""), '<div class="tx"><div class="t2">' + esc(o.title) + badge + '</div><div class="t3">' + esc(o.sub) + "</div></div>");
   }
   const f = L.fields;
-  h += at(f.x, f.y, f.w, f.h, "ofld", '<div class="fl" style="height:' + mm(f.lh) + '"><span>ชื่อ – สกุล</span><span class="dl"></span></div>' +
+  h += at(f.x, f.y, f.w, f.h, "ofld" + (L.v >= 3 ? " v3" : ""), '<div class="fl" style="height:' + mm(f.lh) + '"><span>ชื่อ – สกุล</span><span class="dl"></span></div>' +
     '<div class="fl" style="height:' + mm(f.lh) + '">' + (per === 4 ? "<span>ชั้น/ห้อง</span><span class=\"dl\"></span><span>เลขที่</span><span class=\"dl\" style=\"flex:.6\"></span>" : "<span>ชั้น</span><span class=\"dl\"></span><span>ห้อง</span><span class=\"dl\"></span><span>เลขที่</span><span class=\"dl\"></span>") + "</div>");
   if (L.inst) {
     const t = per === 4 ? "ระบายให้เต็มวง ข้อละ 1 วง" : "ระบายวงกลมให้เต็มวงด้วยดินสอ 2B หรือปากกาสีเข้ม ข้อละ 1 วง ห้ามขีดเขียนบนสี่เหลี่ยมดำและ QR code" + (o.nB ? " · ตอนที่ 2 เขียนคำตอบในกรอบ" : "");
@@ -198,7 +200,7 @@ function omrCellHTML(o, L, key) {
   // ---- ช่องคำตอบ
   L.blocks.forEach(b => {
     const p1 = b.part === 1;
-    h += at(b.x, b.y, b.w, b.h, "oblk", b.ttl ? '<div class="obt" style="height:' + mm(b.ttl) + ";line-height:" + mm(b.ttl) + '">' + (p1 ? "ตอนที่ 1" : "ตอนที่ 2 เขียนตอบ") + "</div>" : "");
+    h += at(b.x, b.y, b.w, b.h, "oblk", b.ttl ? '<div class="obt" style="height:' + mm(b.ttl) + ";line-height:" + mm(b.ttl) + '">' + (p1 ? "ตอนที่ 1" : "ตอนที่ 2 คำตอบสั้น") + "</div>" : "");
     const ly = b.y + b.ttl;
     if (p1) { h += at(b.x, ly, 7, b.lab, "och", "ข้อ"); [1, 2, 3, 4].forEach((c, k) => { h += at(b.x + 7.5 + L.F.cp * k, ly, L.F.cp, b.lab, "och", String(c)); }); }
     else h += at(b.x + 7, ly, b.w - 8.5, b.lab, "och", "คำตอบ");
@@ -496,7 +498,7 @@ const OMRScan = (() => {
         const dst = [0, 1, 2, 3].map(i => qq[(i + o.rot) % 4]), Hg = homography(g.L.fid, dst);
         if (!Hg) continue;
         const q = g.L.qr, r = readQR(img, Hg, q.x - 2.5, q.y - 2.5, q.s + 5, q.s + 5, [240, 320, 180]), qi = r && OMR.parse(r.data);
-        if (qi && (qi.v === 1 ? g.v === 1 : g.v === 2 && qi.per === g.per)) return { rot: o.rot, dst, qr: r.data, qi, via: "precise" };
+        if (qi && (qi.v === 1 ? g.v === 1 : g.v >= 2 && qi.v >= 2 && qi.per === g.per)) return { rot: o.rot, dst, qr: r.data, qi, via: "precise" };
       }
       return null;
     };
